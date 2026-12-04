@@ -15,8 +15,8 @@ answers "No" goes straight to the end.
 
 1. Sign in to the Google account that should own the forms, then open <https://script.google.com>.
 2. Click **New project**. Delete the sample code, paste the whole of `create_forms.gs`, and click **Save**.
-3. In line 21, replace `https://YOUR-APP-NAME.streamlit.app` with the public address of the app
-   (see [DEPLOYMENT.md](DEPLOYMENT.md)). You can also change it later in the form itself.
+3. Line 21 already contains the public address of the app, `https://studyflow-ai-cp2.streamlit.app`
+   (see [DEPLOYMENT.md](DEPLOYMENT.md)). Change it only if the address changes.
 4. In the toolbar, choose the function **createAllForms** and click **Run**.
 5. Google asks for permission the first time: **Review permissions** → choose your account → **Allow**.
    (If you see "Google hasn't verified this app", click **Advanced** → **Go to Untitled project**. The script is

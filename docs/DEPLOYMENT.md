@@ -1,5 +1,7 @@
 # Public test deployment (Streamlit Community Cloud)
 
+**Live site:** <https://studyflow-ai-cp2.streamlit.app> (deployed 4 December 2026 from `Hongwu55/StudyFlow-AI`, branch `main`, main file `deploy/streamlit_app.py`).
+
 StudyFlow AI is a single-user local prototype. For the user evaluation it can also run as a public website, so
 participants can test it from their own computer or phone without installing anything. The free
 [Streamlit Community Cloud](https://streamlit.io/cloud) hosts the app straight from the GitHub repository.
@@ -24,7 +26,7 @@ The website runs the entry point `deploy/streamlit_app.py`, which switches on pu
    Then **Create app → Deploy a public app from GitHub** and fill in:
    - Repository: `<your GitHub name>/StudyFlow-AI`, Branch: `main`, Main file path: `deploy/streamlit_app.py`
    - App URL: choose a short name, for example `studyflow-ai`
-3. **Advanced settings:** Python version **3.12**. In **Secrets**, paste:
+3. **Advanced settings:** Python version **3.12 or newer** (the live site uses the default, 3.14). In **Secrets**, paste:
 
    ```toml
    STUDYFLOW_FEEDBACK_URL = "https://forms.gle/your-evaluation-form"

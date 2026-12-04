@@ -18,7 +18,7 @@
  * The importer finds questions by their wording: if you edit a question, keep its key words.
  */
 
-var APP_URL = 'https://YOUR-APP-NAME.streamlit.app';   // <- replace with the public app address
+var APP_URL = 'https://studyflow-ai-cp2.streamlit.app';   // public test website (change if the address changes)
 var PROJECT_LINE = 'Capstone Project 2, Bachelor of Software Engineering, Sunway University';
 
 var AGREE = ['Strongly disagree', 'Strongly agree'];
