@@ -1,0 +1,13 @@
+[theme]
+primaryColor="#2563EB"
+backgroundColor="#FFFFFF"
+secondaryBackgroundColor="#F3F6FC"
+textColor="#172B4D"
+font="sans serif"
+
+[server]
+headless = true
+address = "localhost"   # only this computer can open the app (NFR3)
+
+[browser]
+gatherUsageStats = false   # no usage statistics are sent (NFR4)

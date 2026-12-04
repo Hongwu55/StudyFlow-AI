@@ -1,0 +1,30 @@
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.log
+
+# Secrets
+.env
+.streamlit/secrets.toml
+
+# Local databases (personal study data)
+data/*.sqlite3
+data/*.sqlite3-*
+data/*.db
+
+# Real study data must not be committed
+data/user_evaluation_responses.csv
+data/*participant*.csv
+docs/evidence/user_evaluation_summary.json
+docs/evidence/user_evaluation_details.json
+docs/evidence/requirement_survey_summary.json
+data/*open_answers*.csv
+*responses*.csv
+
+.DS_Store
+Thumbs.db
+
+# Local tooling
+.claude/

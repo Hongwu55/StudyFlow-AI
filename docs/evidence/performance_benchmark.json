@@ -1,0 +1,189 @@
+{
+  "environment": {
+    "python": "3.15.1",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
+    "sqlite": "3.53.4",
+    "streamlit": "1.68.0",
+    "pandas": "3.1.2",
+    "altair": "6.3.0",
+    "pytest": "9.2.0"
+  },
+  "reference_time_myt": "2026-12-07T08:00",
+  "scaling": [
+    {
+      "tasks": 10,
+      "fixed_events": 14,
+      "blocks_planned": 16,
+      "allocation_pct": 100.0,
+      "priority_ms_median": 0.292,
+      "priority_ms_p95": 0.458,
+      "schedule_ms_median": 1.167,
+      "schedule_ms_p95": 1.203,
+      "db_list_tasks_ms_median": 3.792,
+      "db_list_sessions_ms_median": 3.687,
+      "chat_priority_ms_median": 17.868,
+      "chat_plan_ms_median": 31.171,
+      "reminder_sync_ms": 11.42,
+      "audit_ms_median": 23.447,
+      "audit_checks_passed": 7
+    },
+    {
+      "tasks": 30,
+      "fixed_events": 14,
+      "blocks_planned": 52,
+      "allocation_pct": 100.0,
+      "priority_ms_median": 0.824,
+      "priority_ms_p95": 1.013,
+      "schedule_ms_median": 6.823,
+      "schedule_ms_p95": 7.123,
+      "db_list_tasks_ms_median": 3.772,
+      "db_list_sessions_ms_median": 3.38,
+      "chat_priority_ms_median": 23.548,
+      "chat_plan_ms_median": 42.118,
+      "reminder_sync_ms": 19.85,
+      "audit_ms_median": 29.299,
+      "audit_checks_passed": 7
+    },
+    {
+      "tasks": 60,
+      "fixed_events": 14,
+      "blocks_planned": 64,
+      "allocation_pct": 69.9,
+      "priority_ms_median": 1.629,
+      "priority_ms_p95": 1.902,
+      "schedule_ms_median": 12.103,
+      "schedule_ms_p95": 17.93,
+      "db_list_tasks_ms_median": 4.582,
+      "db_list_sessions_ms_median": 4.658,
+      "chat_priority_ms_median": 24.758,
+      "chat_plan_ms_median": 42.761,
+      "reminder_sync_ms": 26.71,
+      "audit_ms_median": 36.836,
+      "audit_checks_passed": 7
+    },
+    {
+      "tasks": 120,
+      "fixed_events": 14,
+      "blocks_planned": 62,
+      "allocation_pct": 33.7,
+      "priority_ms_median": 3.598,
+      "priority_ms_p95": 4.082,
+      "schedule_ms_median": 25.08,
+      "schedule_ms_p95": 25.666,
+      "db_list_tasks_ms_median": 5.103,
+      "db_list_sessions_ms_median": 4.094,
+      "chat_priority_ms_median": 25.143,
+      "chat_plan_ms_median": 55.083,
+      "reminder_sync_ms": 37.45,
+      "audit_ms_median": 35.312,
+      "audit_checks_passed": 7
+    },
+    {
+      "tasks": 500,
+      "fixed_events": 14,
+      "blocks_planned": 65,
+      "allocation_pct": 8.0,
+      "priority_ms_median": 12.557,
+      "priority_ms_p95": 13.826,
+      "schedule_ms_median": 74.621,
+      "schedule_ms_p95": 75.22,
+      "db_list_tasks_ms_median": 8.469,
+      "db_list_sessions_ms_median": 3.718,
+      "chat_priority_ms_median": 35.635,
+      "chat_plan_ms_median": 115.828,
+      "reminder_sync_ms": 121.04,
+      "audit_ms_median": 61.93,
+      "audit_checks_passed": 7
+    },
+    {
+      "tasks": 1000,
+      "fixed_events": 14,
+      "blocks_planned": 64,
+      "allocation_pct": 3.9,
+      "priority_ms_median": 33.477,
+      "priority_ms_p95": 126.894,
+      "schedule_ms_median": 182.701,
+      "schedule_ms_p95": 192.963,
+      "db_list_tasks_ms_median": 17.877,
+      "db_list_sessions_ms_median": 5.21,
+      "chat_priority_ms_median": 68.077,
+      "chat_plan_ms_median": 210.268,
+      "reminder_sync_ms": 212.03,
+      "audit_ms_median": 93.442,
+      "audit_checks_passed": 7
+    }
+  ],
+  "ui": {
+    "first_script_run_ms": 1064.2,
+    "pages": [
+      {
+        "page": "Dashboard",
+        "median_ms": 172.9,
+        "max_ms": 178.7,
+        "errors": 0
+      },
+      {
+        "page": "Task Management",
+        "median_ms": 152.2,
+        "max_ms": 161.3,
+        "errors": 0
+      },
+      {
+        "page": "Priority Recommendations",
+        "median_ms": 218.0,
+        "max_ms": 219.8,
+        "errors": 0
+      },
+      {
+        "page": "Schedule Recommendations",
+        "median_ms": 148.7,
+        "max_ms": 153.3,
+        "errors": 0
+      },
+      {
+        "page": "Weekly Calendar",
+        "median_ms": 243.4,
+        "max_ms": 246.7,
+        "errors": 0
+      },
+      {
+        "page": "Reminder Centre",
+        "median_ms": 155.1,
+        "max_ms": 158.6,
+        "errors": 0
+      },
+      {
+        "page": "AI Chatbot",
+        "median_ms": 148.8,
+        "max_ms": 237.7,
+        "errors": 0
+      },
+      {
+        "page": "Productivity Insights",
+        "median_ms": 229.1,
+        "max_ms": 236.6,
+        "errors": 0
+      },
+      {
+        "page": "Evaluation Centre",
+        "median_ms": 151.8,
+        "max_ms": 197.8,
+        "errors": 0
+      },
+      {
+        "page": "Fixed Schedule",
+        "median_ms": 155.2,
+        "max_ms": 184.8,
+        "errors": 0
+      },
+      {
+        "page": "Preferences & Privacy",
+        "median_ms": 159.5,
+        "max_ms": 164.3,
+        "errors": 0
+      }
+    ],
+    "note": "Server-side script execution time per page (AppTest, demo data); browser rendering time is excluded."
+  }
+}

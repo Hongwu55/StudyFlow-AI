@@ -1,0 +1,50 @@
+# Public test deployment (Streamlit Community Cloud)
+
+StudyFlow AI is a single-user local prototype. For the user evaluation it can also run as a public website, so
+participants can test it from their own computer or phone without installing anything. The free
+[Streamlit Community Cloud](https://streamlit.io/cloud) hosts the app straight from the GitHub repository.
+
+## What changes in the public test version
+
+The website runs the entry point `deploy/streamlit_app.py`, which switches on public mode (`STUDYFLOW_PUBLIC_DEMO = "1"`, see `src/public_mode.py`) and uses `deploy/.streamlit/config.toml`, so that the hosting service can reach the app. Running `streamlit run app.py` on your own computer is unchanged and stays localhost-only.
+
+| Local prototype | Public test version |
+|---|---|
+| One SQLite file on your computer | A private, temporary database for each visitor, chosen by a random code in the page address (`?s=…`). Refreshing the page keeps the data; another visitor cannot see it |
+| Starts empty | Starts with the fictional demo tasks and classes used by the test tasks T1–T8 |
+| Data kept until you delete it | Databases not used for 24 hours are deleted |
+| Optional live LLM mode with your API key | Live LLM mode is off; visitors are never asked for a key |
+| — | A notice asks visitors to use made-up tasks only; the sidebar lists the test tasks and links to the questionnaire |
+
+## Steps
+
+1. **GitHub:** the app folder is the repository (see the repository link in the report). Changes reach the
+   website after `git push`.
+2. **Create the app:** open <https://share.streamlit.io>, click **Continue with GitHub** and allow access.
+   Then **Create app → Deploy a public app from GitHub** and fill in:
+   - Repository: `<your GitHub name>/StudyFlow-AI`, Branch: `main`, Main file path: `deploy/streamlit_app.py`
+   - App URL: choose a short name, for example `studyflow-ai`
+3. **Advanced settings:** Python version **3.12**. In **Secrets**, paste:
+
+   ```toml
+   STUDYFLOW_FEEDBACK_URL = "https://forms.gle/your-evaluation-form"
+   ```
+
+   (Public mode is already on through the entry point; adding `STUDYFLOW_PUBLIC_DEMO = "1"` as well does no harm.)
+
+   Use the share link of the user-evaluation form ([GOOGLE_FORMS.md](GOOGLE_FORMS.md)). You can change secrets
+   later in the app's **Settings → Secrets**; the app restarts by itself.
+4. Click **Deploy**. The first start takes 2–5 minutes. Open the address, check the 🧪 notice, the test tasks in
+   the sidebar and the **Give feedback** button.
+
+## Good to know
+
+- A free app that has had no visitors for about 12 hours goes to sleep. The first visitor then sees a
+  "wake up" button, and the app starts again within a minute. Open it yourself shortly before a session.
+- The hosting gives about 1 GB of memory, enough for 10–20 people at the same time. The Evaluation Centre's
+  "Run all AI scenarios" button is the heaviest action, so the test tasks do not use it.
+- Restarting or updating the app clears all visitor databases. That is fine for testing: nothing in them is
+  needed after the session, because the results come from the questionnaire.
+- To take the website down after the evaluation, open the app's menu at share.streamlit.io → **Delete**.
+- After deploying, put the app address into `Document_Sources/report/report_config.json` (`app_url`) and the
+  Google Form (line 21 of `create_forms.gs`, or edit the form), so the report and the form show the real link.

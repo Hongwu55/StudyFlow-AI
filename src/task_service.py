@@ -1,0 +1,193 @@
+"""Validations and CRUD operations for student academic tasks (FR1).
+
+Every state-changing function accepts an optional ``now`` (naive MYT). The application
+passes the real clock; tests and evaluation scripts pass a fixed reference time so that
+results are reproducible on any date. (Earlier stages read the wall clock inside these
+functions, which made fixed-date tests fail once that date had passed.)
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from src.storage import (checked_local, db_connection, log_activity, rows_to_dicts,
+                         utc_stamp)
+
+CATEGORIES = ('Assignment', 'Exam', 'Project', 'Study', 'Other')
+STATUSES = ('Not started', 'In progress', 'Completed')
+
+
+def validate_task(*, title: str, description: str, category: str,
+                  deadline: datetime, estimated_minutes: int,
+                  importance: int, difficulty: int, status: str) -> dict:
+    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 150:
+        raise ValueError('Task title must contain 1–150 characters.')
+    if not isinstance(description, str) or len(description) > 2000:
+        raise ValueError('Description cannot exceed 2,000 characters.')
+    if category not in CATEGORIES:
+        raise ValueError('Select a valid task category.')
+    if not isinstance(deadline, datetime) or deadline.tzinfo is not None:
+        raise ValueError('Deadline must be a local date and time.')
+    if status not in STATUSES:
+        raise ValueError('Select a valid task status.')
+    for name, value, low, high in (
+        ('Estimated duration', estimated_minutes, 15, 1440),
+        ('Importance', importance, 1, 5),
+        ('Difficulty', difficulty, 1, 5),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ValueError(f'{name} must be between {low} and {high}.')
+    return dict(title=title.strip(), description=description.strip(), category=category,
+                deadline=deadline.isoformat(timespec='minutes'),
+                estimated_minutes=estimated_minutes, importance=importance,
+                difficulty=difficulty, status=status)
+
+
+def _release_blocks_after(conn, task_id: int, now: datetime) -> dict:
+    """A completed task no longer needs planned study time from ``now`` onwards.
+
+    Future sessions are deleted; a session already in progress is shortened so it
+    ends at ``now`` (its past part remains as history). Past sessions are kept.
+    """
+    stamp = now.isoformat(timespec='minutes')
+    removed = conn.execute('DELETE FROM study_blocks WHERE task_id=? AND start_at>=?',
+                           (task_id, stamp)).rowcount
+    trimmed = conn.execute('''UPDATE study_blocks SET end_at=?
+                              WHERE task_id=? AND start_at<? AND end_at>?''',
+                           (stamp, task_id, stamp, stamp)).rowcount
+    return {'removed_blocks': removed, 'trimmed_blocks': trimmed}
+
+
+def create_task(*, title: str, description: str = '', category: str = 'Assignment',
+                deadline: datetime, estimated_minutes: int = 60,
+                importance: int = 3, difficulty: int = 3,
+                status: str = 'Not started', now: datetime | None = None,
+                path: str | Path | None = None) -> int:
+    data = validate_task(title=title, description=description, category=category,
+                         deadline=deadline, estimated_minutes=estimated_minutes,
+                         importance=importance, difficulty=difficulty, status=status)
+    now = checked_local(now)
+    stamp = utc_stamp(now)
+    with db_connection(path) as conn:
+        cursor = conn.execute('''INSERT INTO tasks
+            (title,description,category,deadline,estimated_minutes,importance,difficulty,
+             status,created_at,updated_at,completed_at)
+            VALUES (:title,:description,:category,:deadline,:estimated_minutes,:importance,
+                    :difficulty,:status,:created_at,:updated_at,:completed_at)''',
+            {**data, 'created_at': stamp, 'updated_at': stamp,
+             'completed_at': stamp if status == 'Completed' else None})
+        task_id = int(cursor.lastrowid)
+        log_activity(conn, 'task_created', task_id=task_id, occurred_at=now,
+                     detail={'category': category, 'importance': importance,
+                             'difficulty': difficulty, 'estimated_minutes': estimated_minutes})
+        return task_id
+
+
+def list_tasks(*, status: str = 'All', search: str = '',
+               path: str | Path | None = None) -> list[dict]:
+    if status != 'All' and status not in STATUSES:
+        raise ValueError('Unknown status filter.')
+    statement = 'SELECT * FROM tasks WHERE 1=1'
+    params: list[str] = []
+    if status != 'All':
+        statement += ' AND status=?'
+        params.append(status)
+    if search.strip():
+        statement += ' AND (title LIKE ? OR description LIKE ?)'
+        pattern = '%' + search.strip() + '%'
+        params.extend([pattern, pattern])
+    # Single-quoted literal: double quotes denote identifiers in standard SQL.
+    statement += " ORDER BY CASE WHEN status='Completed' THEN 1 ELSE 0 END, deadline ASC, id ASC"
+    with db_connection(path) as conn:
+        return rows_to_dicts(conn.execute(statement, params).fetchall())
+
+
+def get_task(task_id: int, *, path: str | Path | None = None) -> dict | None:
+    with db_connection(path) as conn:
+        row = conn.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def update_task(task_id: int, *, title: str, description: str, category: str,
+                deadline: datetime, estimated_minutes: int,
+                importance: int, difficulty: int, status: str,
+                now: datetime | None = None, path: str | Path | None = None) -> None:
+    data = validate_task(title=title, description=description, category=category,
+                         deadline=deadline, estimated_minutes=estimated_minutes,
+                         importance=importance, difficulty=difficulty, status=status)
+    now = checked_local(now)
+    with db_connection(path) as conn:
+        old = conn.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
+        if old is None:
+            raise LookupError('Task does not exist.')
+        # Do not silently invalidate saved study periods when editing a deadline or
+        # estimated duration. The student must edit or remove the planned blocks first.
+        if status != 'Completed':
+            periods = conn.execute('SELECT start_at,end_at FROM study_blocks WHERE task_id=? AND end_at>?',
+                                   (task_id, now.isoformat(timespec='minutes'))).fetchall()
+            total_planned = sum(int((datetime.fromisoformat(r['end_at'])
+                                     - datetime.fromisoformat(r['start_at'])).total_seconds() / 60)
+                                for r in periods)
+            if total_planned > estimated_minutes:
+                raise ValueError('This duration is smaller than saved study time. Remove or edit saved blocks first.')
+            if any(datetime.fromisoformat(r['end_at']) > deadline for r in periods):
+                raise ValueError('The new deadline precedes a saved study block. Remove or edit the block first.')
+        stamp = utc_stamp(now)
+        completed_at = (old['completed_at'] or stamp) if status == 'Completed' else None
+        conn.execute('''UPDATE tasks SET title=:title,description=:description,category=:category,
+            deadline=:deadline,estimated_minutes=:estimated_minutes,importance=:importance,
+            difficulty=:difficulty,status=:status,updated_at=:updated_at,
+            completed_at=:completed_at WHERE id=:id''',
+            {**data, 'updated_at': stamp, 'completed_at': completed_at, 'id': task_id})
+        changed = sorted(k for k in data if str(data[k]) != str(old[k]))
+        log_activity(conn, 'task_updated', task_id=task_id, occurred_at=now,
+                     detail={'changed_fields': changed})
+        if status == 'Completed' and old['status'] != 'Completed':
+            released = _release_blocks_after(conn, task_id, now)
+            log_activity(conn, 'task_completed', task_id=task_id, occurred_at=now,
+                         detail={**released, 'on_time': now <= deadline})
+        elif status != 'Completed' and old['status'] == 'Completed':
+            log_activity(conn, 'task_reopened', task_id=task_id, occurred_at=now)
+
+
+def set_task_status(task_id: int, status: str, *, now: datetime | None = None,
+                    path: str | Path | None = None) -> None:
+    if status not in STATUSES:
+        raise ValueError('Invalid status.')
+    now = checked_local(now)
+    with db_connection(path) as conn:
+        task = conn.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
+        if task is None:
+            raise LookupError('Task does not exist.')
+        stamp = utc_stamp(now)
+        completed_at = (task['completed_at'] or stamp) if status == 'Completed' else None
+        conn.execute('UPDATE tasks SET status=?,completed_at=?,updated_at=? WHERE id=?',
+                     (status, completed_at, stamp, task_id))
+        if status == 'Completed' and task['status'] != 'Completed':
+            released = _release_blocks_after(conn, task_id, now)
+            on_time = now <= datetime.fromisoformat(task['deadline'])
+            log_activity(conn, 'task_completed', task_id=task_id, occurred_at=now,
+                         detail={**released, 'on_time': on_time})
+        elif status != 'Completed' and task['status'] == 'Completed':
+            log_activity(conn, 'task_reopened', task_id=task_id, occurred_at=now)
+
+
+def delete_task(task_id: int, *, now: datetime | None = None,
+                path: str | Path | None = None) -> None:
+    now = checked_local(now)
+    with db_connection(path) as conn:
+        row = conn.execute('DELETE FROM tasks WHERE id=?', (task_id,))
+        if row.rowcount == 0:
+            raise LookupError('Task does not exist.')
+        log_activity(conn, 'task_deleted', task_id=task_id, occurred_at=now)
+
+
+def calculate_metrics(tasks: list[dict], *, now: datetime) -> dict[str, int]:
+    if now.tzinfo is not None:
+        raise ValueError('now must be local naive datetime.')
+    active = [task for task in tasks if task['status'] != 'Completed']
+    overdue = [task for task in active if datetime.fromisoformat(task['deadline']) < now]
+    next_week = [task for task in active
+                 if now <= datetime.fromisoformat(task['deadline']) <= now + timedelta(days=7)]
+    return {'total': len(tasks), 'active': len(active), 'completed': len(tasks) - len(active),
+            'overdue': len(overdue), 'due_next_7_days': len(next_week)}

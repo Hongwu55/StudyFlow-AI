@@ -1,0 +1,15 @@
+# Settings for the public test website only (Streamlit Community Cloud reads this file because the entry point
+# deploy/streamlit_app.py is in this folder; its values take precedence over the root .streamlit/config.toml).
+[theme]
+primaryColor="#2563EB"
+backgroundColor="#FFFFFF"
+secondaryBackgroundColor="#F3F6FC"
+textColor="#172B4D"
+font="sans serif"
+
+[server]
+headless = true
+address = "0.0.0.0"   # the hosting service must be able to reach the app; local use keeps "localhost"
+
+[browser]
+gatherUsageStats = false

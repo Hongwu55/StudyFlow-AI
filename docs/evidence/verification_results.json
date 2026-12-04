@@ -1,0 +1,605 @@
+{
+  "reference_time_myt": "2026-12-07T08:00",
+  "summary": {
+    "FT": {
+      "Pass": 27,
+      "Fail": 0,
+      "Pending": 0,
+      "total": 27
+    },
+    "IT": {
+      "Pass": 14,
+      "Fail": 0,
+      "Pending": 0,
+      "total": 14
+    },
+    "NFT": {
+      "Pass": 16,
+      "Fail": 0,
+      "Pending": 1,
+      "total": 17
+    }
+  },
+  "rows": [
+    {
+      "kind": "FT",
+      "Test ID": "FT01",
+      "Requirement": "FR1",
+      "Function": "Create a task with all attributes",
+      "Expected output": "Task stored with title, description, deadline, duration, category, importance, difficulty, status",
+      "Test procedure": "",
+      "Actual output": "Task #1 saved; 8/8 attributes stored; deadline 2026-12-09T23:00; status 'Not started'",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT02",
+      "Requirement": "FR1",
+      "Function": "Validate task input",
+      "Expected output": "Empty/151-char title, duration 10, importance 6, difficulty 0, unknown category/status and time-zone-aware deadline are rejected with a message; nothing stored",
+      "Test procedure": "",
+      "Actual output": "8/8 invalid inputs rejected; 0 rows stored",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT03",
+      "Requirement": "FR1",
+      "Function": "Edit a task",
+      "Expected output": "New deadline and importance saved; change logged with field names",
+      "Test procedure": "",
+      "Actual output": "deadline 2026-12-11T12:00, importance 5, logged fields ['deadline', 'importance', 'status']",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT04",
+      "Requirement": "FR1",
+      "Function": "Mark a task completed",
+      "Expected output": "Status Completed with completion time; future study sessions released",
+      "Test procedure": "",
+      "Actual output": "status Completed; completed_at set=True; remaining sessions 0",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT05",
+      "Requirement": "FR1",
+      "Function": "Delete a task",
+      "Expected output": "Task, its sessions and its active reminders removed",
+      "Test procedure": "",
+      "Actual output": "task exists=False; sessions 0; active reminders 0",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT06",
+      "Requirement": "FR1",
+      "Function": "Search and filter tasks",
+      "Expected output": "Keyword 'lab' and status filter return only matching tasks",
+      "Test procedure": "",
+      "Actual output": "search → ['Database lab exercise']; Completed filter → ['Complete introductory reading']",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT07",
+      "Requirement": "FR1",
+      "Function": "Dashboard monitoring metrics",
+      "Expected output": "Seeded data: total 7, active 6, completed 1, overdue 1, due in 7 days 4",
+      "Test procedure": "",
+      "Actual output": "total 7, active 6, completed 1, overdue 1, due_next_7_days 4",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT08",
+      "Requirement": "FR2",
+      "Function": "Explainable priority score",
+      "Expected output": "Every active task has score 0–100, level, reason text and five factor contributions summing to the score",
+      "Test procedure": "",
+      "Actual output": "6/6 tasks fully explained (top: Software Engineering assignment, 81.5)",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT09",
+      "Requirement": "FR2",
+      "Function": "Priority ranking order",
+      "Expected output": "Task due in 10 h (importance 5) first and High; task due in 20 days (importance 2) last and Low",
+      "Test procedure": "",
+      "Actual output": "Due tonight (High) > Due in 3 days (High) > Due in 20 days (Low)",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT10",
+      "Requirement": "FR4",
+      "Function": "Generate personalised schedule",
+      "Expected output": "Blocks only inside study hours, before deadlines, outside fixed events, with breaks; 0 violations",
+      "Test procedure": "",
+      "Actual output": "12 blocks, 765/825 min (92.7%), strategy Priority-first, 0 violation(s)",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT11",
+      "Requirement": "FR4",
+      "Function": "Accept recommended blocks (all-or-nothing)",
+      "Expected output": "A batch containing one block that overlaps a class is rejected entirely; a valid batch is saved",
+      "Test procedure": "",
+      "Actual output": "mixed batch refused=True, rows after refusal 0; valid batch saved 1",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT12",
+      "Requirement": "FR4",
+      "Function": "Adjust (reschedule) a saved session",
+      "Expected output": "Move to a free slot succeeds; move onto a fixed event is refused",
+      "Test procedure": "",
+      "Actual output": "valid move applied=True; move onto lecture refused=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT13",
+      "Requirement": "FR4/FR6",
+      "Function": "Manage fixed commitments",
+      "Expected output": "Valid class saved; overlapping class and end-before-start refused",
+      "Test procedure": "",
+      "Actual output": "saved 1; overlap refused=True; reversed times refused=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT14",
+      "Requirement": "FR4",
+      "Function": "Study-time preferences",
+      "Expected output": "09:00–17:00 with 10-min break saved and respected by the planner; invalid window/break refused",
+      "Test procedure": "",
+      "Actual output": "saved 09:00–17:00; invalid refused=True; 4 blocks inside window=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT15",
+      "Requirement": "FR3",
+      "Function": "Generate adaptive reminders",
+      "Expected output": "High task → reminders 24 h, 3 h, 30 min before; saved session → reminder at the lead time",
+      "Test procedure": "",
+      "Actual output": "deadline leads [1440, 180, 30]; session reminder at ['2026-12-08T09:45']",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT16",
+      "Requirement": "FR3",
+      "Function": "Respond to reminders",
+      "Expected output": "Acknowledge, dismiss and 15-min snooze recorded; 7-min snooze refused",
+      "Test procedure": "",
+      "Actual output": "states ['Acknowledged', 'Dismissed', 'Snoozed']; invalid snooze refused=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT17",
+      "Requirement": "FR3",
+      "Function": "Reminder preferences",
+      "Expected output": "Disabled reminders and quiet hours show no notifications",
+      "Test procedure": "",
+      "Actual output": "quiet-hours 0, morning 2, disabled 0 shown",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT18",
+      "Requirement": "FR5",
+      "Function": "Chatbot: which task first?",
+      "Expected output": "Answer names the top-ranked task from the database",
+      "Test procedure": "",
+      "Actual output": "mode offline, intent priority; top task 'Software Engineering assignment' in answer=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT19",
+      "Requirement": "FR5",
+      "Function": "Chatbot: upcoming deadlines",
+      "Expected output": "'What is due this week?' lists the 4 open tasks due within 7 days and no later task",
+      "Test procedure": "",
+      "Actual output": "4/4 expected tasks listed; later task excluded=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT20",
+      "Requirement": "FR5",
+      "Function": "Chatbot: schedule suggestion",
+      "Expected output": "Answer shows a conflict-free preview of study blocks and saves nothing",
+      "Test procedure": "",
+      "Actual output": "intent schedule_suggestion; first suggested block 'Software Engineering assignment' shown; saved sessions 0",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT21",
+      "Requirement": "FR5",
+      "Function": "Chatbot: add a task in natural language",
+      "Expected output": "'Add task Physics lab report due Friday 5pm' → confirmation first; after confirming, task due 11 Dec 17:00",
+      "Test procedure": "",
+      "Actual output": "mode confirmation; rows before confirm 0; saved 'Physics lab report' due 2026-12-11T17:00",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT22",
+      "Requirement": "FR5",
+      "Function": "Chatbot: update task status",
+      "Expected output": "'Mark task #1 complete' → confirmation, then Completed",
+      "Test procedure": "",
+      "Actual output": "mode confirmation; status before confirm 'Not started', after 'Completed'",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT23",
+      "Requirement": "FR6",
+      "Function": "Weekly calendar view",
+      "Expected output": "Week contains every class, saved session and open deadline in the week",
+      "Test procedure": "",
+      "Actual output": "{'Fixed event': 6, 'Study session': 5, 'Deadline': 4}; expected deadlines 4",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT24",
+      "Requirement": "FR6",
+      "Function": "Daily agenda view",
+      "Expected output": "Tuesday's agenda lists tutorial, sessions and deadlines in time order",
+      "Test procedure": "",
+      "Actual output": "5 items on 2026-12-08; chronological=True; first 'Capstone report chapter 4'",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT25",
+      "Requirement": "CP1 Table 5",
+      "Function": "Productivity insights",
+      "Expected output": "Completion, on-time, plan-coverage, recommendation- and reminder-acceptance rates computed from activity",
+      "Test procedure": "",
+      "Actual output": "completion 14.3%, plan coverage 45.8%, acceptance 33.3%",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT26",
+      "Requirement": "CP1 §3.11",
+      "Function": "Export and erase personal data",
+      "Expected output": "Export holds all 7 tables; erase refused without DELETE; erase with DELETE leaves 0 records",
+      "Test procedure": "",
+      "Actual output": "exported tables 7; refusal=True; erased 21; left 0",
+      "Status": "Pass"
+    },
+    {
+      "kind": "FT",
+      "Test ID": "FT27",
+      "Requirement": "CP1 Table 5",
+      "Function": "Evaluation tools (SUS and audit)",
+      "Expected output": "SUS of all-neutral answers = 50 and ideal answers = 100; audit runs 7 checks, all PASS on seeded data",
+      "Test procedure": "",
+      "Actual output": "SUS neutral 50.0, ideal 100.0; audit 7/7 PASS",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT01",
+      "Requirement": "Task ↔ Priority ↔ Reminder",
+      "Function": "New High-priority task gets priority-based reminders",
+      "Expected output": "After synchronisation, three deadline reminders labelled High exist",
+      "Test procedure": "",
+      "Actual output": "3 reminders, levels ['High']",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT02",
+      "Requirement": "Task edit ↔ Priority ↔ Reminder",
+      "Function": "Deadline brought forward",
+      "Expected output": "Priority rises; old reminders cancelled; new reminders target the new deadline",
+      "Test procedure": "",
+      "Actual output": "level Medium → High; pending targets ['2026-12-08T17:00']; cancelled 2",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT03",
+      "Requirement": "Task ↔ Schedule ↔ Reminder ↔ Insights",
+      "Function": "Task completed after planning",
+      "Expected output": "Future sessions released, reminders cancelled, insights count an on-time completion",
+      "Test procedure": "",
+      "Actual output": "sessions 0; active reminders 0; on-time rate 100.0%",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT04",
+      "Requirement": "Scheduler ↔ Reminder",
+      "Function": "Accepted study plan creates session reminders",
+      "Expected output": "One reminder, 15 min before, for every saved session that starts after the current time (a session starting right now needs no reminder)",
+      "Test procedure": "",
+      "Actual output": "4 sessions saved, 3 start after now (first starts 08:00); 3 session reminders; 15-min lead respected=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT05",
+      "Requirement": "Fixed events ↔ Scheduler ↔ Saved sessions",
+      "Function": "Timetable and plan stay consistent",
+      "Expected output": "Planner avoids classes; a new class overlapping a saved session is refused",
+      "Test procedure": "",
+      "Actual output": "overlapping class refused=True; plan conflicts with classes=0",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT06",
+      "Requirement": "Chatbot ↔ Priority engine",
+      "Function": "Chatbot recommendation equals the ranking module",
+      "Expected output": "Chatbot's first recommended task = rank_tasks() first task",
+      "Test procedure": "",
+      "Actual output": "ranking top 'Software Engineering assignment'; chatbot first item '- #1 Software Engineering assignment — High 81.5/100; due Wed 09 Dec 2'",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT07",
+      "Requirement": "Chatbot ↔ Scheduler",
+      "Function": "Chatbot plan preview equals the scheduler output",
+      "Expected output": "Blocks quoted by the chatbot match generate_schedule(strategy=auto)",
+      "Test procedure": "",
+      "Actual output": "8 preview blocks identical to scheduler output=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT08",
+      "Requirement": "Chatbot ↔ Task service ↔ Reminder ↔ Calendar",
+      "Function": "Chat-created task flows through the system",
+      "Expected output": "Confirmed task appears in ranking, reminders and calendar deadlines",
+      "Test procedure": "",
+      "Actual output": "ranked=True; reminders 3; on calendar=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT09",
+      "Requirement": "Calendar ↔ Database",
+      "Function": "Calendar reflects stored records",
+      "Expected output": "Counts of classes, sessions and deadlines in the calendar equal the database records in range",
+      "Test procedure": "",
+      "Actual output": "calendar {'Fixed event': 6, 'Study session': 12, 'Deadline': 5}; database events 6, sessions 12, deadlines 5",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT10",
+      "Requirement": "UI actions ↔ Activity log ↔ Insights",
+      "Function": "Interaction data captured for evaluation",
+      "Expected output": "Generated, accepted, edited and deleted sessions, chat answers and exports are logged and summarised",
+      "Test procedure": "",
+      "Actual output": "logged ['block_deleted', 'chat_answered', 'data_exported', 'schedule_saved', 'task_created']; acceptance 25.0%",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT11",
+      "Requirement": "Data service ↔ All modules",
+      "Function": "Export, erase and fresh start",
+      "Expected output": "Export contains records from every module; after erase, defaults restored and audit 7/7 PASS",
+      "Test procedure": "",
+      "Actual output": "non-empty exported tables ['tasks', 'fixed_events', 'study_blocks', 'reminders', 'activity_log']; post-erase audit 7/7",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT12",
+      "Requirement": "End-to-end workflow",
+      "Function": "Seed → plan → accept → remind → respond → audit",
+      "Expected output": "All seven integrity checks PASS at the end of the workflow",
+      "Test procedure": "",
+      "Actual output": "12 blocks accepted; audit 7/7 PASS",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT13",
+      "Requirement": "Chatbot ↔ External LLM API (simulated)",
+      "Function": "Live-mode request and failure handling",
+      "Expected output": "Request carries the redacted snapshot; a provider failure falls back to the offline answer",
+      "Test procedure": "",
+      "Actual output": "live mode llm; payload redacted=True; failure → offline_fallback",
+      "Status": "Pass"
+    },
+    {
+      "kind": "IT",
+      "Test ID": "IT14",
+      "Requirement": "Streamlit UI ↔ Services ↔ SQLite",
+      "Function": "Interface drives the services",
+      "Expected output": "All 11 pages render without errors; submitting the task form stores the task",
+      "Test procedure": "",
+      "Actual output": "11 pages, 0 exception(s); form submission stored task=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT01",
+      "Requirement": "Usability (NFR1)",
+      "Function": "Interface completeness and guidance",
+      "Expected output": "Every page renders with a title and no errors on an empty and a populated database; empty pages show guidance instead of errors",
+      "Test procedure": "Automated Streamlit AppTest walk-through of all 11 pages on empty and seeded databases",
+      "Actual output": "pages passing: empty DB 11/11, seeded DB 11/11",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT02",
+      "Requirement": "Usability (NFR1)",
+      "Function": "System Usability Scale with participants",
+      "Expected output": "Mean SUS ≥ 68 (above average) and task success rate ≥ 80%",
+      "Test procedure": "Participants complete the scripted tasks, then the 10-item SUS questionnaire (docs/USER_EVALUATION_GUIDE.md)",
+      "Actual output": "Pending: no participant responses supplied yet (results are never simulated)",
+      "Status": "Pending"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT03",
+      "Requirement": "Performance (NFR2)",
+      "Function": "Priority calculation time",
+      "Expected output": "p95 < 100 ms for 120 tasks",
+      "Test procedure": "Rank 120 synthetic tasks 15 times; record p95 latency",
+      "Actual output": "p95 3.874 ms (median 3.64 ms)",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT04",
+      "Requirement": "Performance (NFR2)",
+      "Function": "Schedule generation time",
+      "Expected output": "p95 < 2,000 ms for 60 tasks and 20 fixed events over 7 days",
+      "Test procedure": "Generate a 7-day auto-strategy plan 5 times; record p95 latency",
+      "Actual output": "p95 15.545 ms (median 15.129 ms)",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT05",
+      "Requirement": "Performance (NFR2)",
+      "Function": "Database query time",
+      "Expected output": "p95 < 50 ms to list 500 tasks",
+      "Test procedure": "Insert 500 tasks; time list_tasks() 15 times",
+      "Actual output": "p95 11.044 ms for 500 rows",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT06",
+      "Requirement": "Performance (NFR2)",
+      "Function": "Chatbot response time (offline mode)",
+      "Expected output": "p95 < 500 ms with 60 tasks",
+      "Test procedure": "Ask 5 typical questions 3 times each through answer_question()",
+      "Actual output": "p95 per question [28.084, 25.946, 24.788, 62.465, 25.314] ms",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT07",
+      "Requirement": "Performance (NFR2)",
+      "Function": "Page response time in the interface",
+      "Expected output": "Median page switch < 1,000 ms (seeded data)",
+      "Test procedure": "AppTest: switch to each of the 11 pages twice and time each rerun (first cold start reported separately)",
+      "Actual output": "median 203 ms, max 428 ms; first run in this process 1310 ms",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT08",
+      "Requirement": "Security (NFR3)",
+      "Function": "Access control on shared computers",
+      "Expected output": "Wrong passcode refused; 5 failures lock the app for 60 s; server bound to localhost only",
+      "Test procedure": "Call the passcode gate logic with wrong/right codes; inspect .streamlit/config.toml",
+      "Actual output": "locked after 5 failures=True; unlock after lockout=True; localhost binding=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT09",
+      "Requirement": "Security (NFR3)",
+      "Function": "Injection resistance",
+      "Expected output": "SQL fragments are stored and searched as plain text; no table altered",
+      "Test procedure": "Create a task titled \"x'); DROP TABLE tasks;--\" and search with \"%' OR '1'='1\"",
+      "Actual output": "malicious search matched 0 rows; title stored verbatim=True; tasks table intact",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT10",
+      "Requirement": "Security (NFR3)",
+      "Function": "API key protection",
+      "Expected output": "API key never written to SQLite, exports or activity log; .env excluded from version control",
+      "Test procedure": "Answer one question in simulated live mode with a dummy key; scan the database file and export",
+      "Actual output": "key in database=False; in export=False; .env git-ignored=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT11",
+      "Requirement": "Privacy (NFR4)",
+      "Function": "Data minimisation and consent",
+      "Expected output": "No identity fields in the schema; nothing leaves the computer without consent; descriptions excluded and e-mails/phone numbers masked in AI requests",
+      "Test procedure": "Inspect the SQLite schema; call the chatbot with consent off and on (simulated provider)",
+      "Actual output": "identity columns none; calls without consent 0; payload masked=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT12",
+      "Requirement": "Privacy (NFR4)",
+      "Function": "User control over stored data",
+      "Expected output": "Student can export everything and erase everything (typed confirmation)",
+      "Test procedure": "Call export and erase on a populated database",
+      "Actual output": "22 records exported; 0 personal records left after erase",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT13",
+      "Requirement": "Reliability (NFR5)",
+      "Function": "Consistency under random use",
+      "Expected output": "After 400 random operations: 0 unexpected errors and integrity audit 7/7 PASS",
+      "Test procedure": "Random sequence of create/edit/complete/delete tasks, add events, plan/accept/move/delete sessions and reminder responses with an advancing clock; invalid operations must be refused cleanly",
+      "Actual output": "0 unexpected error(s); 45 invalid operations refused cleanly; audit 7/7 PASS; final state 37 tasks, 41 sessions",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT14",
+      "Requirement": "Reliability (NFR5)",
+      "Function": "Transactional saving",
+      "Expected output": "A plan with one conflicting block is not partially saved",
+      "Test procedure": "Save a 3-block batch whose last block clashes",
+      "Actual output": "batch refused=True; rows saved 0",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT15",
+      "Requirement": "Maintainability (NFR6)",
+      "Function": "Separation of AI and interface components",
+      "Expected output": "No service/AI module imports Streamlit or app.py; the UI calls services only; automated tests exist for every module",
+      "Test procedure": "Static import analysis (Python AST) of src/*.py and app.py; count test functions",
+      "Actual output": "service modules importing UI: none; app.py uses 13 service modules; 188 test functions",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT16",
+      "Requirement": "Scalability (NFR7)",
+      "Function": "Behaviour at larger data volumes",
+      "Expected output": "With 1,000 tasks: ranking p95 < 1 s and listing p95 < 100 ms; database location configurable",
+      "Test procedure": "Insert 1,000 synthetic tasks; time ranking and listing; check STUDYFLOW_DB support",
+      "Actual output": "ranking p95 30.275 ms; listing p95 14.003 ms; database path configurable=True",
+      "Status": "Pass"
+    },
+    {
+      "kind": "NFT",
+      "Test ID": "NFT17",
+      "Requirement": "Ethics / fairness (CP1 §3.11)",
+      "Function": "No category bias in recommendations",
+      "Expected output": "Swapping a task category (Exam ↔ Study ↔ Other) changes neither its score nor its reminders",
+      "Test procedure": "Rank and generate reminders for identical tasks that differ only in category",
+      "Actual output": "scores {'Exam': 64.2, 'Study': 64.2, 'Other': 64.2}; reminder leads {'Exam': [30, 180, 1440], 'Study': [30, 180, 1440], 'Other': [30, 180, 1440]}",
+      "Status": "Pass"
+    }
+  ]
+}

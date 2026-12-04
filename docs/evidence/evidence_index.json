@@ -1,0 +1,91 @@
+{
+  "generated_at_local": "2026-12-04T13:51:52",
+  "environment": {
+    "python": "3.15.1",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
+    "sqlite": "3.53.4",
+    "streamlit": "1.68.0",
+    "pandas": "3.1.2",
+    "altair": "6.3.0",
+    "pytest": "9.2.0"
+  },
+  "pytest": {
+    "tests": 293,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 293,
+    "seconds": 72.5,
+    "by_file": {
+      "test_app_ui": 8,
+      "test_chatbot": 29,
+      "test_events_preferences": 6,
+      "test_final_features": 56,
+      "test_google_forms": 3,
+      "test_priority": 28,
+      "test_public_mode": 8,
+      "test_reminders": 37,
+      "test_scheduling": 27,
+      "test_scheduling_migration": 1,
+      "test_stage6_evaluation": 20,
+      "test_tasks": 16,
+      "test_verification_catalogue": 54
+    }
+  },
+  "ai_feature_summary": [
+    {
+      "Feature": "Prioritisation",
+      "Scenario cases": 11,
+      "Passed": 11,
+      "Agreement (%)": 100.0
+    },
+    {
+      "Feature": "Scheduling",
+      "Scenario cases": 7,
+      "Passed": 7,
+      "Agreement (%)": 100.0
+    },
+    {
+      "Feature": "Reminders",
+      "Scenario cases": 12,
+      "Passed": 12,
+      "Agreement (%)": 100.0
+    },
+    {
+      "Feature": "Chatbot",
+      "Scenario cases": 5,
+      "Passed": 5,
+      "Agreement (%)": 100.0
+    }
+  ],
+  "verification_summary": {
+    "FT": {
+      "Pass": 27,
+      "Fail": 0,
+      "Pending": 0,
+      "total": 27
+    },
+    "IT": {
+      "Pass": 14,
+      "Fail": 0,
+      "Pending": 0,
+      "total": 14
+    },
+    "NFT": {
+      "Pass": 16,
+      "Fail": 0,
+      "Pending": 1,
+      "total": 17
+    }
+  },
+  "benchmark_sizes": [
+    10,
+    30,
+    60,
+    120,
+    500,
+    1000
+  ],
+  "note": "Synthetic data only. Usability (SUS) and effectiveness results require real participants."
+}
