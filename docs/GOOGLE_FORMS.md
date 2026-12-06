@@ -55,8 +55,10 @@ python -m evaluation.google_forms requirements --input "C:\path\to\requirement s
 | `docs/evidence/requirement_survey_summary.json` | Profile, problem ratings, importance of each feature (FR1–FR6) and its ranking, preferences |
 | `data/*_open_answers.csv` | The free-text answers, for your own thematic analysis |
 
-These files are git-ignored, so the responses never end up on GitHub. Only people who agreed to take part are
-counted. Send the three JSON files (and your themes from the open answers) to update the report and poster.
+The raw responses (`*responses*.csv`) and the free-text answers (`data/*_open_answers.csv`) are git-ignored, so they
+never end up on GitHub. The three JSON files hold only anonymised totals and averages; they are published, shown in
+the app's Evaluation Centre (section 4) and turned into [SURVEY_RESULTS.md](SURVEY_RESULTS.md) by
+`python -m evaluation.survey_report`. Only people who agreed to take part are counted.
 
 ## Notes
 

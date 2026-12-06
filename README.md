@@ -68,7 +68,7 @@ Changes are never applied directly: the chatbot shows a proposal and the student
 ## 3. Tests and evidence
 
 ```powershell
-python -m pytest -q                       # 381 automated tests (unit, integration, UI via Streamlit AppTest)
+python -m pytest -q                       # 388 automated tests (unit, integration, UI via Streamlit AppTest)
 python -m evaluation.run_all              # regenerates all Chapter 4 evidence in docs/evidence/ (about 3–4 min)
 python -m evaluation.ai_scenarios         # AI feature evaluation only
 python -m evaluation.verification         # functional / integration / non-functional test tables only
@@ -83,7 +83,11 @@ User-study results are never generated. Collect real responses with the two Goog
 python -m evaluation.google_forms evaluation --input "<user evaluation responses>.csv"
 python -m evaluation.analyze_user_survey --input data/user_evaluation_responses.csv
 python -m evaluation.google_forms requirements --input "<requirement survey responses>.csv"
+python -m evaluation.survey_report       # writes docs/SURVEY_RESULTS.md from the summaries
 ```
+
+Results of the two real surveys (22 requirement-survey respondents, 10 evaluation participants), as anonymised
+totals: [docs/SURVEY_RESULTS.md](docs/SURVEY_RESULTS.md) and section 4 of the Evaluation Centre.
 
 ## 4. Project structure
 

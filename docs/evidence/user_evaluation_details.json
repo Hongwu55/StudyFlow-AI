@@ -1,0 +1,178 @@
+{
+  "participants": 10,
+  "profile": {
+    "year_of_study": {
+      "Year 3": 6,
+      "Year 2": 1,
+      "Year 1": 1,
+      "Postgraduate": 1,
+      "Year 4": 1
+    },
+    "programme_area": {
+      "Computing / IT": 3,
+      "Arts / Social sciences": 3,
+      "Engineering": 2,
+      "Business": 2
+    },
+    "current_tools": {
+      "Phone or computer calendar": 6,
+      "Paper planner or notebook": 4,
+      "I do not use any tool": 1,
+      "Notion or similar": 1
+    }
+  },
+  "task_success_pct": {
+    "T1": 100.0,
+    "T2": 100.0,
+    "T3": 100.0,
+    "T4": 90.0,
+    "T5": 100.0,
+    "T6": 90.0,
+    "T7": 60.0,
+    "T8": 70.0
+  },
+  "task_outcomes": {
+    "T1": {
+      "Completed easily": 8,
+      "Completed, with some difficulty": 2
+    },
+    "T2": {
+      "Completed easily": 7,
+      "Completed, with some difficulty": 3
+    },
+    "T3": {
+      "Completed, with some difficulty": 6,
+      "Completed easily": 4
+    },
+    "T4": {
+      "Completed, with some difficulty": 6,
+      "Completed easily": 3,
+      "Could not complete": 1
+    },
+    "T5": {
+      "Completed easily": 7,
+      "Completed, with some difficulty": 3
+    },
+    "T6": {
+      "Completed, with some difficulty": 5,
+      "Completed easily": 4,
+      "Did not try": 1
+    },
+    "T7": {
+      "Could not complete": 4,
+      "Completed, with some difficulty": 3,
+      "Completed easily": 3
+    },
+    "T8": {
+      "Completed, with some difficulty": 4,
+      "Could not complete": 3,
+      "Completed easily": 3
+    }
+  },
+  "total_task_minutes": {
+    "n": 5,
+    "mean": 14.4,
+    "median": 15.0,
+    "min": 10.0,
+    "max": 20.0,
+    "sd": 3.78,
+    "agree_pct": 100.0
+  },
+  "ai_feature_ratings_1to5": {
+    "E1 priority recommendations helped": {
+      "n": 10,
+      "mean": 3.7,
+      "median": 3.5,
+      "min": 3,
+      "max": 5,
+      "sd": 0.82,
+      "agree_pct": 50.0
+    },
+    "E2 schedule realistic": {
+      "n": 10,
+      "mean": 3.6,
+      "median": 3.5,
+      "min": 3,
+      "max": 5,
+      "sd": 0.7,
+      "agree_pct": 50.0
+    },
+    "E3 reminders would help": {
+      "n": 10,
+      "mean": 3.3,
+      "median": 3.5,
+      "min": 2,
+      "max": 5,
+      "sd": 1.06,
+      "agree_pct": 50.0
+    },
+    "E4 chatbot accurate and useful": {
+      "n": 10,
+      "mean": 2.7,
+      "median": 3.0,
+      "min": 1,
+      "max": 4,
+      "sd": 1.16,
+      "agree_pct": 30.0
+    },
+    "E5 understood recommendations (clarity)": {
+      "n": 10,
+      "mean": 3.4,
+      "median": 3.0,
+      "min": 3,
+      "max": 4,
+      "sd": 0.52,
+      "agree_pct": 40.0
+    },
+    "E6 would trust recommendations": {
+      "n": 10,
+      "mean": 3.7,
+      "median": 4.0,
+      "min": 3,
+      "max": 5,
+      "sd": 0.67,
+      "agree_pct": 60.0
+    },
+    "E7 confidence after use": {
+      "n": 10,
+      "mean": 3.7,
+      "median": 4.0,
+      "min": 2,
+      "max": 5,
+      "sd": 0.82,
+      "agree_pct": 70.0
+    },
+    "E8 overall usefulness": {
+      "n": 10,
+      "mean": 3.9,
+      "median": 4.0,
+      "min": 3,
+      "max": 5,
+      "sd": 0.57,
+      "agree_pct": 80.0
+    }
+  },
+  "confidence": {
+    "before": {
+      "n": 10,
+      "mean": 3.2,
+      "median": 3.0,
+      "min": 2,
+      "max": 4,
+      "sd": 0.63,
+      "agree_pct": 30.0
+    },
+    "after": {
+      "n": 10,
+      "mean": 3.7,
+      "median": 4.0,
+      "min": 2,
+      "max": 5,
+      "sd": 0.82,
+      "agree_pct": 70.0
+    },
+    "mean_paired_change": 0.5,
+    "improved_pct": 50.0
+  },
+  "open_answers_written": 25
+}

@@ -79,8 +79,9 @@ Open questions: most useful feature; most confusing part; one improvement; any r
    `data/user_evaluation_template.csv`: `participant_code, SUS1…SUS10, task_success_pct, usefulness_1to5,
    confidence_before_1to5, confidence_after_1to5, feedback`.
 2. Run `python -m evaluation.analyze_user_survey --input data/user_evaluation_responses.csv`. It writes only aggregate
-   statistics to `docs/evidence/user_evaluation_summary.json` (git-ignored). NFT02 in `python -m evaluation.verification`
-   then reports the mean SUS automatically.
+   statistics to `docs/evidence/user_evaluation_summary.json` (anonymised totals only, so it is published; the raw CSV
+   stays git-ignored). NFT02 in `python -m evaluation.verification` then reports the mean SUS automatically, and
+   `python -m evaluation.survey_report` rewrites [SURVEY_RESULTS.md](SURVEY_RESULTS.md).
 3. Report n, mean, median, SD and range of SUS; task success per task; mean before/after confidence with the paired
    difference; themes from the open answers. Treat findings as exploratory (small sample, short session, no control
    group); do not claim grade or long-term productivity improvements.

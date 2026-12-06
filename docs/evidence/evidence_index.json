@@ -1,5 +1,5 @@
 {
-  "generated_at_local": "2026-12-06T20:16:29",
+  "generated_at_local": "2026-12-06T20:54:22",
   "environment": {
     "python": "3.15.1",
     "platform": "Windows-11-10.0.26300-SP0",
@@ -11,12 +11,12 @@
     "pytest": "9.2.0"
   },
   "pytest": {
-    "tests": 381,
+    "tests": 388,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
-    "passed": 381,
-    "seconds": 39.0,
+    "passed": 388,
+    "seconds": 151.5,
     "by_file": {
       "test_app_ui": 8,
       "test_chatbot": 29,
@@ -31,6 +31,7 @@
       "test_scheduling": 27,
       "test_scheduling_migration": 1,
       "test_stage6_evaluation": 20,
+      "test_survey_results": 7,
       "test_tasks": 16,
       "test_v14_changes": 32,
       "test_verification_catalogue": 54

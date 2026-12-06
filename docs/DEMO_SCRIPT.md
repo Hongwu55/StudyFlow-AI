@@ -15,6 +15,6 @@
 | 5:00 | Reminder Centre | Show due reminders; snooze one | FR3: priority-based lead times, adaptation, quiet hours. |
 | 5:40 | AI Chatbot | Quick question "What should I prioritise first?"; type "Add task Quiz revision due Thursday 8pm"; **Confirm**; "How much free time do I have?" | FR5: grounded answers; changes need confirmation; optional live LLM with consent. |
 | 7:00 | Productivity Insights | Completion, plan coverage, acceptance rates | Effectiveness indicators from CP1 Table 5. |
-| 7:40 | Evaluation Centre | Run audit (7/7 PASS); run AI scenario evaluation | Testing evidence: 381 automated tests; FT 27/27, IT 14/14, NFT 16/17 (NFT02 not met: 10 students, task success 88.8%, mean SUS 60.0 < 68). |
+| 7:40 | Evaluation Centre | Run audit (7/7 PASS); run AI scenario evaluation | Testing evidence: 388 automated tests; FT 27/27, IT 14/14, NFT 16/17 (NFT02 not met: 10 students, task success 88.8%, mean SUS 60.0 < 68). |
 | 8:40 | Preferences & Privacy | Show export; explain erase confirmation and passcode | NFR3/NFR4 security and privacy. |
 | 9:10 | Slides | Results, limitations, future work | Push notifications, mobile app, learned priority weights, calendar sync. |

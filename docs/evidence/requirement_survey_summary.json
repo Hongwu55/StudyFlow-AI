@@ -1,0 +1,225 @@
+{
+  "respondents": 22,
+  "profile": {
+    "year_of_study": {
+      "Year 3": 16,
+      "Postgraduate": 4,
+      "Year 2": 2
+    },
+    "programme_area": {
+      "Business": 11,
+      "Computing / IT": 4,
+      "Engineering": 2,
+      "Science": 2,
+      "Arts / Social sciences": 2,
+      "Actuarial Studies": 1
+    },
+    "deadlines_per_week": {
+      "0-2": 10,
+      "3-4": 7,
+      "5-6": 4,
+      "7 or more": 1
+    },
+    "current_tools": {
+      "Phone or computer calendar": 16,
+      "Paper planner or notebook": 13,
+      "I do not use any tool": 3,
+      "Notion or similar": 2,
+      "To-do app (e.g. Todoist or TickTick)": 2,
+      "Jira": 1,
+      "Toggl Focus": 1
+    },
+    "plans_in_advance": {
+      "Sometimes": 12,
+      "Rarely": 5,
+      "Often": 3,
+      "Always": 1,
+      "Never": 1
+    }
+  },
+  "problems_agreement_1to5": {
+    "P1 miss deadlines / last minute": {
+      "n": 22,
+      "mean": 2.59,
+      "median": 2.0,
+      "min": 1,
+      "max": 5,
+      "sd": 1.37,
+      "agree_pct": 31.8
+    },
+    "P2 hard to decide what first": {
+      "n": 22,
+      "mean": 2.55,
+      "median": 3.0,
+      "min": 1,
+      "max": 4,
+      "sd": 1.01,
+      "agree_pct": 18.2
+    },
+    "P3 planning takes time and effort": {
+      "n": 22,
+      "mean": 3.05,
+      "median": 3.0,
+      "min": 1,
+      "max": 5,
+      "sd": 1.21,
+      "agree_pct": 40.9
+    },
+    "P4 underestimate task duration": {
+      "n": 22,
+      "mean": 3.14,
+      "median": 3.0,
+      "min": 1,
+      "max": 5,
+      "sd": 1.28,
+      "agree_pct": 40.9
+    },
+    "P5 ignore or forget reminders": {
+      "n": 22,
+      "mean": 3.09,
+      "median": 3.0,
+      "min": 1,
+      "max": 5,
+      "sd": 1.34,
+      "agree_pct": 36.4
+    },
+    "P6 tools do not adapt": {
+      "n": 22,
+      "mean": 3.09,
+      "median": 3.0,
+      "min": 1,
+      "max": 5,
+      "sd": 1.19,
+      "agree_pct": 45.5
+    }
+  },
+  "feature_importance_1to5": {
+    "FR1 task management": {
+      "n": 22,
+      "mean": 4.09,
+      "median": 4.5,
+      "min": 1,
+      "max": 5,
+      "sd": 1.15,
+      "agree_pct": 72.7
+    },
+    "FR2 explained priority ranking": {
+      "n": 22,
+      "mean": 4.09,
+      "median": 4.0,
+      "min": 1,
+      "max": 5,
+      "sd": 1.06,
+      "agree_pct": 72.7
+    },
+    "FR3 adaptive reminders": {
+      "n": 22,
+      "mean": 3.59,
+      "median": 4.0,
+      "min": 1,
+      "max": 5,
+      "sd": 1.18,
+      "agree_pct": 54.5
+    },
+    "FR4 schedule suggestions": {
+      "n": 22,
+      "mean": 4.0,
+      "median": 4.0,
+      "min": 1,
+      "max": 5,
+      "sd": 1.15,
+      "agree_pct": 68.2
+    },
+    "FR5 chatbot": {
+      "n": 22,
+      "mean": 4.32,
+      "median": 4.5,
+      "min": 1,
+      "max": 5,
+      "sd": 0.95,
+      "agree_pct": 90.9
+    },
+    "FR6 weekly calendar": {
+      "n": 22,
+      "mean": 4.09,
+      "median": 4.0,
+      "min": 2,
+      "max": 5,
+      "sd": 0.81,
+      "agree_pct": 81.8
+    },
+    "Insights": {
+      "n": 22,
+      "mean": 3.64,
+      "median": 4.0,
+      "min": 1,
+      "max": 5,
+      "sd": 1.09,
+      "agree_pct": 59.1
+    },
+    "Privacy (local data)": {
+      "n": 22,
+      "mean": 3.73,
+      "median": 4.0,
+      "min": 1,
+      "max": 5,
+      "sd": 1.28,
+      "agree_pct": 59.1
+    }
+  },
+  "feature_ranking_by_mean": [
+    "FR5 chatbot",
+    "FR1 task management",
+    "FR2 explained priority ranking",
+    "FR6 weekly calendar",
+    "FR4 schedule suggestions",
+    "Privacy (local data)",
+    "Insights",
+    "FR3 adaptive reminders"
+  ],
+  "attitudes_1to5": {
+    "trust explained recommendations": {
+      "n": 22,
+      "mean": 3.91,
+      "median": 4.0,
+      "min": 1,
+      "max": 5,
+      "sd": 0.97,
+      "agree_pct": 81.8
+    },
+    "comfortable with online AI reading tasks": {
+      "n": 22,
+      "mean": 4.0,
+      "median": 4.0,
+      "min": 1,
+      "max": 5,
+      "sd": 0.98,
+      "agree_pct": 77.3
+    },
+    "would use during semester": {
+      "n": 22,
+      "mean": 3.95,
+      "median": 4.0,
+      "min": 1,
+      "max": 5,
+      "sd": 0.95,
+      "agree_pct": 77.3
+    }
+  },
+  "reminder_timing": {
+    "1 week before": 20,
+    "3 days before": 10,
+    "1 day before": 7,
+    "1 hour before": 2,
+    "30 minutes before": 1,
+    "3 hours before": 1
+  },
+  "session_length": {
+    "60 minutes": 10,
+    "45 minutes": 7,
+    "30 minutes": 2,
+    "90 minutes": 2,
+    "2 hours or more": 1
+  },
+  "open_answers_written": 25
+}

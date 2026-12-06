@@ -171,8 +171,8 @@
           "correct": true
         }
       ],
-      "mean_response_ms": 6.43,
-      "p95_response_ms": 9.68,
+      "mean_response_ms": 27.33,
+      "p95_response_ms": 44.36,
       "live_llm": "Not measured: requires an API key and consent."
     }
   ],
@@ -454,7 +454,7 @@
       "id": "C05",
       "scenario": "Offline response time over the held-out questions (median of 3 runs each)",
       "expected": "p95 below 500 ms",
-      "actual": "mean 6.43 ms, p95 9.68 ms, max 10.12 ms",
+      "actual": "mean 27.33 ms, p95 44.36 ms, max 45.46 ms",
       "result": "Pass"
     }
   ]

@@ -1,0 +1,16 @@
+{
+  "source": "ACTUAL USER RESPONSES PROVIDED IN CSV — not synthetic",
+  "participants": 10,
+  "sus_mean": 60.0,
+  "sus_median": 51.25,
+  "sus_min": 50.0,
+  "sus_max": 85.0,
+  "sus_sample_sd": 13.54,
+  "task_success_mean_pct": 88.75,
+  "usefulness_mean_1to5": 3.9,
+  "confidence_before_mean_1to5": 3.2,
+  "confidence_after_mean_1to5": 3.7,
+  "confidence_mean_difference": 0.5,
+  "confidence_paired_n": 10,
+  "interpretation_warning": "Descriptive pilot findings only; do not infer causality or academic-grade improvements."
+}

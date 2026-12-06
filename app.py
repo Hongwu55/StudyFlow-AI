@@ -1112,7 +1112,7 @@ def productivity_page() -> None:
 # -------------------------------------------------------------------------- evaluation
 def evaluation_centre() -> None:
     st.title('🔬 Evaluation and verification centre')
-    st.caption('Read-only integrity audit, reproducible AI scenario evaluation and SUS scoring.')
+    st.caption('Read-only integrity audit, reproducible AI scenario evaluation, SUS scoring and the survey results.')
     st.subheader('1 · Read-only data integrity audit')
     st.write('Checks your saved tasks, study sessions and reminders without changing them.')
     if st.button('Run data integrity audit', type='primary'):
@@ -1166,6 +1166,86 @@ def evaluation_centre() -> None:
     st.info('After collecting real, consented and anonymised responses, run '
             '`python -m evaluation.analyze_user_survey --input data/user_evaluation_responses.csv`. '
             'See docs/USER_EVALUATION_GUIDE.md. Never invent participant data.')
+    st.divider()
+    survey_results()
+
+
+def _rating_rows(stats: dict, label: str) -> pd.DataFrame:
+    return pd.DataFrame([{label: name, 'Mean (1–5)': round(v['mean'], 2), 'Agree (4–5)': f"{v['agree_pct']:.0f}%",
+                          'Answers': v['n']} for name, v in stats.items()])
+
+
+def _bar_chart(frame: pd.DataFrame, label: str, value: str, title: str, domain: tuple, fmt: str):
+    """Horizontal bars, one hue, sorted by value. Each name sits above its bar, so long names fit on a phone."""
+    sort = alt.EncodingSortField(field=value, order='descending')
+    base = alt.Chart(frame).encode(y=alt.Y(f'{label}:N', sort=sort, axis=None),
+                                   tooltip=[alt.Tooltip(f'{label}:N'), alt.Tooltip(f'{value}:Q', format=fmt)])
+    x = alt.X(f'{value}:Q', scale=alt.Scale(domain=domain), title=None, axis=alt.Axis(grid=True, tickCount=5))
+    bars = base.mark_bar(cornerRadiusEnd=4, height=14, color='#2E6BE6').encode(x=x)
+    names = base.mark_text(align='left', baseline='bottom', dy=-9, color='#31333F').encode(
+        x=alt.value(0), text=f'{label}:N')
+    values = base.mark_text(align='left', dx=4, color='#31333F').encode(x=x, text=alt.Text(f'{value}:Q', format=fmt))
+    return (bars + names + values).properties(title=title, height=46 * len(frame))
+
+
+def survey_results() -> None:
+    from evaluation.survey_report import TASKS, load_survey_results
+    st.subheader('4 · Survey results (real responses, anonymised totals)')
+    results = load_survey_results()
+    if not results:
+        st.info('The survey summary files are not on this computer (docs/evidence/*_summary.json).')
+        return
+    st.caption('Totals and averages from the two real surveys; no names or written comments. '
+               'Full tables: docs/SURVEY_RESULTS.md.')
+    req, ev, det = results.get('requirements'), results.get('evaluation'), results.get('evaluation_details')
+    tabs = st.tabs([f"Requirement survey ({req['respondents']} respondents)" if req else 'Requirement survey',
+                    f"User evaluation ({ev['participants']} participants)" if ev else 'User evaluation'])
+    with tabs[0]:
+        if not req:
+            st.info('Summary file not available.')
+        else:
+            st.write('Asked before development: which study-planning problems students have and which features '
+                     'they want. Scale 1–5; "Agree" = answered 4 or 5.')
+            c1, c2, c3 = st.columns(3)
+            c1.metric('Respondents', req['respondents'])
+            c2.metric('Most wanted feature', req['feature_ranking_by_mean'][0].split(' ', 1)[-1].capitalize())
+            would_use = req['attitudes_1to5']['would use during semester']['mean']
+            c3.metric('Would use it (1–5)', f'{would_use:.2f}')
+            features = _rating_rows(req['feature_importance_1to5'], 'Feature')
+            st.altair_chart(_bar_chart(features, 'Feature', 'Mean (1–5)', 'Importance of each feature (mean, 1–5)',
+                                       (0, 5), '.2f'), width='stretch')
+            with st.expander('Problems, attitudes and preferences'):
+                show_table(_rating_rows(req['problems_agreement_1to5'], 'Problem'))
+                show_table(_rating_rows(req['attitudes_1to5'], 'Statement'))
+                left, right = st.columns(2)
+                for column, key, title in ((left, 'reminder_timing', 'Reminder time (several allowed)'),
+                                           (right, 'session_length', 'Study session length')):
+                    column.caption(title)
+                    with column:
+                        show_table(pd.DataFrame([{'Answer': k, 'Respondents': v} for k, v in req[key].items()]))
+    with tabs[1]:
+        if not ev:
+            st.info('Summary file not available.')
+        else:
+            st.write('Participants used the public test version, did eight tasks (T1–T8) and answered the System '
+                     'Usability Scale (SUS) and a feedback form.')
+            c1, c2 = st.columns(2)
+            c3, c4 = st.columns(2)
+            c1.metric('Mean SUS (68 = average)', f"{ev['sus_mean']:.1f}", f"{ev['sus_mean'] - 68:+.1f} vs 68")
+            c2.metric('Mean task success', f"{ev['task_success_mean_pct']:.1f}%")
+            c3.metric('Usefulness', f"{ev['usefulness_mean_1to5']:.1f} / 5")
+            c4.metric('Confidence before → after', f"{ev['confidence_before_mean_1to5']:.1f} → "
+                      f"{ev['confidence_after_mean_1to5']:.1f}", f"{ev['confidence_mean_difference']:+.1f}")
+            if det and 'task_success_pct' in det:
+                tasks = pd.DataFrame([{'Task': f'{t} {TASKS.get(t, "")}', 'Success (%)': pct}
+                                      for t, pct in det['task_success_pct'].items()])
+                st.altair_chart(_bar_chart(tasks, 'Task', 'Success (%)', 'Task success (% of participants)',
+                                           (0, 100), '.0f'), width='stretch')
+            if det and 'ai_feature_ratings_1to5' in det:
+                with st.expander('Ratings of the AI features'):
+                    show_table(_rating_rows(det['ai_feature_ratings_1to5'], 'Statement'))
+            st.caption(f"SUS range {ev['sus_min']:g}–{ev['sus_max']:g}, median {ev['sus_median']:g}. "
+                       f"{ev.get('interpretation_warning', '')}")
 
 
 # ---------------------------------------------------------------------- fixed schedule
@@ -1416,7 +1496,8 @@ def technical_overview() -> None:
     feature_card(cols[2], '🔬 Evaluation Centre', 'Checks used for the project evaluation. Nothing here changes '
                  'your data.',
                  ['Read-only data integrity audit', 'AI scenario evaluation on a temporary database',
-                  'System Usability Scale (SUS) calculator'], 'Open Evaluation Centre →')
+                  'System Usability Scale (SUS) calculator', 'Results of the two surveys'],
+                 'Open Evaluation Centre →')
 
 
 SECTION_OVERVIEWS = {TIMETABLE: timetable_overview, TECHNICAL: technical_overview}
