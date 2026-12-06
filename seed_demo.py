@@ -36,7 +36,7 @@ def seed(path: str | Path | None = None, now: datetime | None = None) -> str:
              importance=2, difficulty=3, estimated_minutes=45),
         dict(title='Statistics tutorial questions', category='Assignment', deadline=due(-1, 17),
              importance=3, difficulty=3, estimated_minutes=60),
-        dict(title='Complete introductory reading', category='Study', deadline=due(-3),
+        dict(title='Complete introductory reading', category='Study', deadline=due(1, 9),   # finished early
              importance=2, difficulty=2, estimated_minutes=45, status='Completed'),
     ]
     for task in tasks:

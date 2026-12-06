@@ -9,11 +9,11 @@
 | FT07 | FR1 | Dashboard monitoring metrics | Seeded data: total 7, active 6, completed 1, overdue 1, due in 7 days 4 | total 7, active 6, completed 1, overdue 1, due_next_7_days 4 | Pass |
 | FT08 | FR2 | Explainable priority score | Every active task has score 0–100, level, reason text and five factor contributions summing to the score | 6/6 tasks fully explained (top: Software Engineering assignment, 81.5) | Pass |
 | FT09 | FR2 | Priority ranking order | Task due in 10 h (importance 5) first and High; task due in 20 days (importance 2) last and Low | Due tonight (High) > Due in 3 days (High) > Due in 20 days (Low) | Pass |
-| FT10 | FR4 | Generate personalised schedule | Blocks only inside study hours, before deadlines, outside fixed events, with breaks; 0 violations | 12 blocks, 765/825 min (92.7%), strategy Priority-first, 0 violation(s) | Pass |
+| FT10 | FR4 | Generate personalised schedule | Blocks only inside study hours, before deadlines, outside fixed events, with breaks; 0 violations | 13 blocks, 765/825 min (92.7%), strategy Priority-first, 0 violation(s) | Pass |
 | FT11 | FR4 | Accept recommended blocks (all-or-nothing) | A batch containing one block that overlaps a class is rejected entirely; a valid batch is saved | mixed batch refused=True, rows after refusal 0; valid batch saved 1 | Pass |
 | FT12 | FR4 | Adjust (reschedule) a saved session | Move to a free slot succeeds; move onto a fixed event is refused | valid move applied=True; move onto lecture refused=True | Pass |
 | FT13 | FR4/FR6 | Manage fixed commitments | Valid class saved; overlapping class and end-before-start refused | saved 1; overlap refused=True; reversed times refused=True | Pass |
-| FT14 | FR4 | Study-time preferences | 09:00–17:00 with 10-min break saved and respected by the planner; invalid window/break refused | saved 09:00–17:00; invalid refused=True; 4 blocks inside window=True | Pass |
+| FT14 | FR4 | Study-time preferences | 09:00–17:00 with 10-min break saved and respected by the planner; invalid window/break refused | saved 09:00–17:00; invalid refused=True; 5 blocks inside window=True | Pass |
 | FT15 | FR3 | Generate adaptive reminders | High task → reminders 24 h, 3 h, 30 min before; saved session → reminder at the lead time | deadline leads [1440, 180, 30]; session reminder at ['2026-12-08T09:45'] | Pass |
 | FT16 | FR3 | Respond to reminders | Acknowledge, dismiss and 15-min snooze recorded; 7-min snooze refused | states ['Acknowledged', 'Dismissed', 'Snoozed']; invalid snooze refused=True | Pass |
 | FT17 | FR3 | Reminder preferences | Disabled reminders and quiet hours show no notifications | quiet-hours 0, morning 2, disabled 0 shown | Pass |
@@ -23,7 +23,7 @@
 | FT21 | FR5 | Chatbot: add a task in natural language | 'Add task Physics lab report due Friday 5pm' → confirmation first; after confirming, task due 11 Dec 17:00 | mode confirmation; rows before confirm 0; saved 'Physics lab report' due 2026-12-11T17:00 | Pass |
 | FT22 | FR5 | Chatbot: update task status | 'Mark task #1 complete' → confirmation, then Completed | mode confirmation; status before confirm 'Not started', after 'Completed' | Pass |
 | FT23 | FR6 | Weekly calendar view | Week contains every class, saved session and open deadline in the week | {'Fixed event': 6, 'Study session': 5, 'Deadline': 4}; expected deadlines 4 | Pass |
-| FT24 | FR6 | Daily agenda view | Tuesday's agenda lists tutorial, sessions and deadlines in time order | 5 items on 2026-12-08; chronological=True; first 'Capstone report chapter 4' | Pass |
-| FT25 | CP1 Table 5 | Productivity insights | Completion, on-time, plan-coverage, recommendation- and reminder-acceptance rates computed from activity | completion 14.3%, plan coverage 45.8%, acceptance 33.3% | Pass |
+| FT24 | FR6 | Daily agenda view | Tuesday's agenda lists tutorial, sessions and deadlines in time order | 6 items on 2026-12-08; chronological=True; first 'Software Engineering assignment' | Pass |
+| FT25 | CP1 Table 5 | Productivity insights | Completion, on-time, plan-coverage, recommendation- and reminder-acceptance rates computed from activity | completion 14.3%, plan coverage 33.3%, acceptance 30.8% | Pass |
 | FT26 | CP1 §3.11 | Export and erase personal data | Export holds all 7 tables; erase refused without DELETE; erase with DELETE leaves 0 records | exported tables 7; refusal=True; erased 21; left 0 | Pass |
 | FT27 | CP1 Table 5 | Evaluation tools (SUS and audit) | SUS of all-neutral answers = 50 and ideal answers = 100; audit runs 7 checks, all PASS on seeded data | SUS neutral 50.0, ideal 100.0; audit 7/7 PASS | Pass |

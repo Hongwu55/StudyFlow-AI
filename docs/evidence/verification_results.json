@@ -118,7 +118,7 @@
       "Function": "Generate personalised schedule",
       "Expected output": "Blocks only inside study hours, before deadlines, outside fixed events, with breaks; 0 violations",
       "Test procedure": "",
-      "Actual output": "12 blocks, 765/825 min (92.7%), strategy Priority-first, 0 violation(s)",
+      "Actual output": "13 blocks, 765/825 min (92.7%), strategy Priority-first, 0 violation(s)",
       "Status": "Pass"
     },
     {
@@ -158,7 +158,7 @@
       "Function": "Study-time preferences",
       "Expected output": "09:00–17:00 with 10-min break saved and respected by the planner; invalid window/break refused",
       "Test procedure": "",
-      "Actual output": "saved 09:00–17:00; invalid refused=True; 4 blocks inside window=True",
+      "Actual output": "saved 09:00–17:00; invalid refused=True; 5 blocks inside window=True",
       "Status": "Pass"
     },
     {
@@ -258,7 +258,7 @@
       "Function": "Daily agenda view",
       "Expected output": "Tuesday's agenda lists tutorial, sessions and deadlines in time order",
       "Test procedure": "",
-      "Actual output": "5 items on 2026-12-08; chronological=True; first 'Capstone report chapter 4'",
+      "Actual output": "6 items on 2026-12-08; chronological=True; first 'Software Engineering assignment'",
       "Status": "Pass"
     },
     {
@@ -268,7 +268,7 @@
       "Function": "Productivity insights",
       "Expected output": "Completion, on-time, plan-coverage, recommendation- and reminder-acceptance rates computed from activity",
       "Test procedure": "",
-      "Actual output": "completion 14.3%, plan coverage 45.8%, acceptance 33.3%",
+      "Actual output": "completion 14.3%, plan coverage 33.3%, acceptance 30.8%",
       "Status": "Pass"
     },
     {
@@ -378,7 +378,7 @@
       "Function": "Calendar reflects stored records",
       "Expected output": "Counts of classes, sessions and deadlines in the calendar equal the database records in range",
       "Test procedure": "",
-      "Actual output": "calendar {'Fixed event': 6, 'Study session': 12, 'Deadline': 5}; database events 6, sessions 12, deadlines 5",
+      "Actual output": "calendar {'Fixed event': 6, 'Study session': 13, 'Deadline': 5}; database events 6, sessions 13, deadlines 5",
       "Status": "Pass"
     },
     {
@@ -388,7 +388,7 @@
       "Function": "Interaction data captured for evaluation",
       "Expected output": "Generated, accepted, edited and deleted sessions, chat answers and exports are logged and summarised",
       "Test procedure": "",
-      "Actual output": "logged ['block_deleted', 'chat_answered', 'data_exported', 'schedule_saved', 'task_created']; acceptance 25.0%",
+      "Actual output": "logged ['block_deleted', 'chat_answered', 'data_exported', 'schedule_saved', 'task_created']; acceptance 23.1%",
       "Status": "Pass"
     },
     {
@@ -408,7 +408,7 @@
       "Function": "Seed → plan → accept → remind → respond → audit",
       "Expected output": "All seven integrity checks PASS at the end of the workflow",
       "Test procedure": "",
-      "Actual output": "12 blocks accepted; audit 7/7 PASS",
+      "Actual output": "13 blocks accepted; audit 7/7 PASS",
       "Status": "Pass"
     },
     {
@@ -458,7 +458,7 @@
       "Function": "Priority calculation time",
       "Expected output": "p95 < 100 ms for 120 tasks",
       "Test procedure": "Rank 120 synthetic tasks 15 times; record p95 latency",
-      "Actual output": "p95 1.233 ms (median 0.795 ms)",
+      "Actual output": "p95 3.738 ms (median 3.463 ms)",
       "Status": "Pass"
     },
     {
@@ -468,7 +468,7 @@
       "Function": "Schedule generation time",
       "Expected output": "p95 < 2,000 ms for 60 tasks and 20 fixed events over 7 days",
       "Test procedure": "Generate a 7-day auto-strategy plan 5 times; record p95 latency",
-      "Actual output": "p95 5.063 ms (median 3.817 ms)",
+      "Actual output": "p95 14.296 ms (median 13.839 ms)",
       "Status": "Pass"
     },
     {
@@ -478,7 +478,7 @@
       "Function": "Database query time",
       "Expected output": "p95 < 50 ms to list 500 tasks",
       "Test procedure": "Insert 500 tasks; time list_tasks() 15 times",
-      "Actual output": "p95 4.376 ms for 500 rows",
+      "Actual output": "p95 11.462 ms for 500 rows",
       "Status": "Pass"
     },
     {
@@ -488,7 +488,7 @@
       "Function": "Chatbot response time (offline mode)",
       "Expected output": "p95 < 500 ms with 60 tasks",
       "Test procedure": "Ask 5 typical questions 3 times each through answer_question()",
-      "Actual output": "p95 per question [20.264, 7.886, 9.709, 20.024, 19.941] ms",
+      "Actual output": "p95 per question [61.013, 29.777, 30.218, 68.802, 63.112] ms",
       "Status": "Pass"
     },
     {
@@ -498,7 +498,7 @@
       "Function": "Page response time in the interface",
       "Expected output": "Median page switch < 1,000 ms (seeded data)",
       "Test procedure": "AppTest: switch to each of the 11 pages twice and time each rerun (first cold start reported separately)",
-      "Actual output": "median 94 ms, max 161 ms; first run in this process 449 ms",
+      "Actual output": "median 261 ms, max 471 ms; first run in this process 1340 ms",
       "Status": "Pass"
     },
     {
@@ -558,7 +558,7 @@
       "Function": "Consistency under random use",
       "Expected output": "After 400 random operations: 0 unexpected errors and integrity audit 7/7 PASS",
       "Test procedure": "Random sequence of create/edit/complete/delete tasks, add events, plan/accept/move/delete sessions and reminder responses with an advancing clock; invalid operations must be refused cleanly",
-      "Actual output": "0 unexpected error(s); 45 invalid operations refused cleanly; audit 7/7 PASS; final state 37 tasks, 41 sessions",
+      "Actual output": "0 unexpected error(s); 39 invalid operations refused cleanly; audit 7/7 PASS; final state 37 tasks, 33 sessions",
       "Status": "Pass"
     },
     {
@@ -578,7 +578,7 @@
       "Function": "Separation of AI and interface components",
       "Expected output": "No service/AI module imports Streamlit or app.py; the UI calls services only; automated tests exist for every module",
       "Test procedure": "Static import analysis (Python AST) of src/*.py and app.py; count test functions",
-      "Actual output": "service modules importing UI: none; app.py uses 13 service modules; 227 test functions",
+      "Actual output": "service modules importing UI: none; app.py uses 13 service modules; 248 test functions",
       "Status": "Pass"
     },
     {
@@ -588,7 +588,7 @@
       "Function": "Behaviour at larger data volumes",
       "Expected output": "With 1,000 tasks: ranking p95 < 1 s and listing p95 < 100 ms; database location configurable",
       "Test procedure": "Insert 1,000 synthetic tasks; time ranking and listing; check STUDYFLOW_DB support",
-      "Actual output": "ranking p95 10.911 ms; listing p95 11.31 ms; database path configurable=True",
+      "Actual output": "ranking p95 33.767 ms; listing p95 17.312 ms; database path configurable=True",
       "Status": "Pass"
     },
     {

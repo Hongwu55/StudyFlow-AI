@@ -36,6 +36,20 @@ STRATEGY_LABELS = {
 # Default longest continuous study block offered in the interface and by the chatbot. Lowered from 90 to
 # 60 minutes after the requirement survey (December 2026), where 77% preferred sessions of 45-60 minutes.
 DEFAULT_BLOCK_MINUTES = 60
+# Version 1.4 (feature review by a second reviewer, December 2026):
+# * a daily study limit (preference ``max_daily_minutes``, 0 = no limit) so one day is not packed with study;
+# * while a daily limit is set, a first pass places at most SPREAD_TASK_MINUTES of one task per day, so long
+#   tasks are spread over several days; a second pass fills what is still missing before the deadline;
+# * the EXAM_SITTING_MINUTES after an unfinished exam's deadline (the exam time) are kept free of study.
+SPREAD_TASK_MINUTES = 120
+EXAM_SITTING_MINUTES = 120
+
+
+def daily_limit(prefs: Mapping) -> int | None:
+    """Most planned study minutes per day, or None when there is no limit."""
+    value = int(prefs.get('max_daily_minutes') or 0)
+    return value if value > 0 else None
+
 
 def _dt(value) -> datetime:
     if isinstance(value, datetime):
@@ -135,11 +149,13 @@ def study_day_set(prefs: Mapping) -> set[int]:
 
 
 def _next_block(*, now: datetime, deadline: datetime, days: int, prefs: Mapping,
-                timeline: _BusyTimeline, remaining_minutes: int, max_block_minutes: int):
+                timeline: _BusyTimeline, remaining_minutes: int, max_block_minutes: int,
+                day_room=None):
     """Find the earliest legal slot; returns (start, end) or None.
 
     Only single-day study blocks are generated on a 15-minute grid. A block may be
-    shorter than 15 minutes only for the final remainder of a task.
+    shorter than 15 minutes only for the final remainder of a task. ``day_room(day)``
+    (optional) gives the study minutes still allowed on that day (version 1.4).
     """
     study_start = _clock(prefs['study_start'])
     study_end = _clock(prefs['study_end'])
@@ -149,7 +165,8 @@ def _next_block(*, now: datetime, deadline: datetime, days: int, prefs: Mapping,
     candidate_day = now.date()
     study_days = study_day_set(prefs)
     while candidate_day <= end_limit.date():
-        if candidate_day.weekday() not in study_days:
+        room = day_room(candidate_day) if day_room else remaining_minutes
+        if candidate_day.weekday() not in study_days or room < min(MIN_CHUNK_MINUTES, remaining_minutes):
             candidate_day += timedelta(days=1)
             continue
         window_start = datetime.combine(candidate_day, study_start)
@@ -162,7 +179,7 @@ def _next_block(*, now: datetime, deadline: datetime, days: int, prefs: Mapping,
                 candidate = max(candidate + step, _quarter_ceil(blocked_until))
                 continue
             available = int((free_until - candidate).total_seconds() / 60)
-            wanted = min(max_block_minutes, remaining_minutes, available)
+            wanted = min(max_block_minutes, remaining_minutes, available, room)
             if wanted >= MIN_CHUNK_MINUTES or (remaining_minutes < MIN_CHUNK_MINUTES and wanted >= remaining_minutes):
                 length = wanted
                 if wanted != remaining_minutes:
@@ -179,6 +196,14 @@ def _allocate(order: Sequence[Mapping], *, now: datetime, days: int, preferences
               existing_minutes: Mapping[int, int], max_block_minutes: int):
     """Greedy allocation of study blocks in the given task order."""
     timeline = _BusyTimeline(events, existing_blocks, int(preferences['break_minutes']))
+    limit = daily_limit(preferences)
+    day_used: dict = {}        # planned study minutes per day (saved and proposed)
+    task_day_used: dict = {}   # planned minutes per (task, day)
+    for block in existing_blocks:
+        a, b = _period(block)
+        day_used[a.date()] = day_used.get(a.date(), 0) + _duration_minutes(a, b)
+        key = (int(block['task_id']), a.date())
+        task_day_used[key] = task_day_used.get(key, 0) + _duration_minutes(a, b)
     proposed: list[dict] = []
     unscheduled: list[dict] = []
     for task in order:
@@ -191,27 +216,56 @@ def _allocate(order: Sequence[Mapping], *, now: datetime, days: int, preferences
             unscheduled.append({'task_id': task_id, 'title': task['title'],
                                 'remaining_minutes': needed, 'reason': 'Deadline has already passed.'})
             continue
-        while needed > 0:
-            slot = _next_block(now=now, deadline=deadline, days=days, prefs=preferences,
-                               timeline=timeline, remaining_minutes=needed,
-                               max_block_minutes=max_block_minutes)
-            if slot is None:
+        # With a daily limit, first spread the task (at most SPREAD_TASK_MINUTES of it per day), then fill
+        # whatever is still missing before the deadline.
+        for spread in ((True, False) if limit else (False,)):
+            def room(day, _spread=spread, _tid=task_id):
+                left = (limit - day_used.get(day, 0)) if limit else needed
+                if _spread:
+                    left = min(left, SPREAD_TASK_MINUTES - task_day_used.get((_tid, day), 0))
+                return max(0, left)
+            while needed > 0:
+                slot = _next_block(now=now, deadline=deadline, days=days, prefs=preferences,
+                                   timeline=timeline, remaining_minutes=needed,
+                                   max_block_minutes=max_block_minutes, day_room=room)
+                if slot is None:
+                    break
+                a, b = slot
+                block = {'task_id': task_id, 'task_title': task['title'],
+                         'priority_level': task['priority_level'],
+                         'priority_score': task['priority_score'],
+                         'start_at': a.isoformat(timespec='minutes'),
+                         'end_at': b.isoformat(timespec='minutes'),
+                         'duration_minutes': _duration_minutes(a, b)}
+                proposed.append(block)
+                timeline.add_block(a, b)
+                needed -= block['duration_minutes']
+                day_used[a.date()] = day_used.get(a.date(), 0) + block['duration_minutes']
+                task_day_used[(task_id, a.date())] = (task_day_used.get((task_id, a.date()), 0)
+                                                      + block['duration_minutes'])
+            if needed == 0:
                 break
-            a, b = slot
-            block = {'task_id': task_id, 'task_title': task['title'],
-                     'priority_level': task['priority_level'],
-                     'priority_score': task['priority_score'],
-                     'start_at': a.isoformat(timespec='minutes'),
-                     'end_at': b.isoformat(timespec='minutes'),
-                     'duration_minutes': _duration_minutes(a, b)}
-            proposed.append(block)
-            timeline.add_block(a, b)
-            needed -= block['duration_minutes']
         if needed:
+            reason = 'Not enough available study time before deadline or horizon end.'
+            if limit:
+                reason = ('Not enough available study time before the deadline or horizon end within your daily '
+                          f'study limit ({limit // 60} h {limit % 60:02d} min).').replace(' h 00 min', ' h')
             unscheduled.append({'task_id': task_id, 'title': task['title'],
-                                'remaining_minutes': needed,
-                                'reason': 'Not enough available study time before deadline or horizon end.'})
+                                'remaining_minutes': needed, 'reason': reason})
     return proposed, unscheduled
+
+
+def exam_sittings(tasks: Sequence[Mapping], now: datetime) -> list[dict]:
+    """Busy periods for unfinished exams: the exam time (deadline) plus EXAM_SITTING_MINUTES (version 1.4)."""
+    result = []
+    for task in tasks:
+        if task.get('category') == 'Exam' and task.get('status') != 'Completed':
+            start = _dt(task['deadline'])
+            if start + timedelta(minutes=EXAM_SITTING_MINUTES) > now:
+                end = start + timedelta(minutes=EXAM_SITTING_MINUTES)
+                result.append({'title': f"Exam: {task['title']}", 'start_at': start.isoformat(timespec='minutes'),
+                               'end_at': end.isoformat(timespec='minutes')})
+    return result
 
 
 def generate_schedule(*, tasks: Sequence[Mapping], events: Sequence[Mapping],
@@ -237,13 +291,15 @@ def generate_schedule(*, tasks: Sequence[Mapping], events: Sequence[Mapping],
     open_ranked = [t for t in rank_tasks(tasks, now=now) if t['status'] != 'Completed']
     # Past sessions are historical plans, not evidence of completed work: they do not
     # consume a task's remaining duration, but they stay in `taken` for break safety.
+    # Version 1.4: a session the student marked as done does count as completed work.
     existing_minutes: dict[int, int] = {}
     for block in existing_blocks:
-        if _dt(block['end_at']) <= now:
+        if _dt(block['end_at']) <= now and not block.get('completed_at'):
             continue
         a, b = _period(block)
         existing_minutes[int(block['task_id'])] = (existing_minutes.get(int(block['task_id']), 0)
                                                   + _duration_minutes(a, b))
+    events = list(events) + exam_sittings(tasks, now)
     common = dict(now=now, days=days, preferences=preferences, events=events,
                   existing_blocks=existing_blocks, existing_minutes=existing_minutes,
                   max_block_minutes=max_block_minutes)
@@ -294,6 +350,7 @@ def free_study_minutes(*, now: datetime, days: int, preferences: Mapping,
     busy = [_period(e) for e in events] + [_period(b) for b in blocks]
     result = []
     study_days = study_day_set(preferences)
+    limit = daily_limit(preferences)
     for offset in range(days):
         day = (now + timedelta(days=offset)).date()
         start = max(datetime.combine(day, study_start), now)
@@ -302,6 +359,11 @@ def free_study_minutes(*, now: datetime, days: int, preferences: Mapping,
             result.append({'date': day.isoformat(), 'window_minutes': 0, 'busy_minutes': 0,
                            'free_minutes': 0})
             continue
+        if limit:   # version 1.4: free study time also stays within the daily study limit
+            studied = sum(_duration_minutes(*_period(b)) for b in blocks if _period(b)[0].date() == day)
+            day_cap = max(0, limit - studied)
+        else:
+            day_cap = None
         clipped = sorted((max(a, start), min(b, end)) for a, b in busy if a < end and b > start)
         merged: list[list[datetime]] = []
         for a, b in clipped:
@@ -311,8 +373,9 @@ def free_study_minutes(*, now: datetime, days: int, preferences: Mapping,
                 merged.append([a, b])
         window = int((end - start).total_seconds() // 60)
         occupied = int(sum((b - a).total_seconds() for a, b in merged) // 60)
+        free = window - occupied if day_cap is None else min(window - occupied, day_cap)
         result.append({'date': day.isoformat(), 'window_minutes': window,
-                       'busy_minutes': occupied, 'free_minutes': window - occupied})
+                       'busy_minutes': occupied, 'free_minutes': free})
     return result
 
 
@@ -333,7 +396,7 @@ def _validated_candidates(conn, blocks: Sequence[Mapping], now: datetime,
     usage: dict[int, int] = {}
     for b in existing:
         a, e = _period(b)
-        if e > now:
+        if e > now or b.get('completed_at'):
             usage[int(b['task_id'])] = usage.get(int(b['task_id']), 0) + _duration_minutes(a, e)
     added = []
     for block in blocks:
@@ -397,6 +460,28 @@ def reschedule_study_block(block_id: int, *, start_at: datetime, end_at: datetim
         conn.execute('UPDATE study_blocks SET start_at=?,end_at=? WHERE id=?',
                      (edited['start_at'], edited['end_at'], block_id))
         log_activity(conn, 'block_rescheduled', task_id=int(old['task_id']), occurred_at=now)
+
+
+def set_block_done(block_id: int, done: bool = True, *, now: datetime | None = None,
+                   path: str | Path | None = None) -> None:
+    """Mark a saved study session as done (or not done). Done minutes count as completed work (version 1.4)."""
+    now = checked_local(now)
+    with db_connection(path) as conn:
+        row = conn.execute('SELECT task_id,start_at FROM study_blocks WHERE id=?', (block_id,)).fetchone()
+        if row is None:
+            raise LookupError('Scheduled block not found.')
+        conn.execute('UPDATE study_blocks SET completed_at=? WHERE id=?', (utc_stamp(now) if done else None, block_id))
+        if done:
+            log_activity(conn, 'block_completed', task_id=int(row['task_id']), occurred_at=now)
+
+
+def done_minutes(blocks: Sequence[Mapping]) -> dict[int, int]:
+    """Minutes of sessions marked as done, per task."""
+    result: dict[int, int] = {}
+    for block in blocks:
+        if block.get('completed_at'):
+            result[int(block['task_id'])] = result.get(int(block['task_id']), 0) + _duration_minutes(*_period(block))
+    return result
 
 
 def delete_study_block(block_id: int, *, now: datetime | None = None,

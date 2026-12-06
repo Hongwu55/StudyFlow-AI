@@ -14,17 +14,28 @@ STUDY_PRESETS = {
 }
 
 
+DEFAULT_DAILY_MINUTES = 240   # version 1.4: at most 4 hours of planned study per day unless the student changes it
+
+
 def get_preferences(*, path: str | Path | None = None) -> dict:
     with db_connection(path) as conn:
         prefs = dict(conn.execute('SELECT * FROM preferences WHERE id=1').fetchone())
     prefs.setdefault('study_days', '0123456')
+    prefs.setdefault('max_daily_minutes', DEFAULT_DAILY_MINUTES)
     return prefs
 
 
 def set_preferences(*, study_start: time, study_end: time,
                     break_minutes: int, study_days: str | None = None,
+                    max_daily_minutes: int | None = None,
                     path: str | Path | None = None) -> None:
-    """``study_days`` lists weekday digits (0 = Monday); None keeps the saved days."""
+    """``study_days`` lists weekday digits (0 = Monday); None keeps the saved days.
+
+    ``max_daily_minutes`` (version 1.4) caps planned study per day; 0 means no limit and None keeps the saved value.
+    """
+    if max_daily_minutes is not None and (isinstance(max_daily_minutes, bool) or not isinstance(max_daily_minutes, int)
+                                          or not (max_daily_minutes == 0 or 30 <= max_daily_minutes <= 1440)):
+        raise ValueError('The daily study limit must be between 30 minutes and 24 hours (or 0 for no limit).')
     if not isinstance(study_start,time) or not isinstance(study_end,time) or study_end <= study_start:
         raise ValueError('Study end time must be after the start time.')
     if isinstance(break_minutes,bool) or not isinstance(break_minutes,int) or not 0 <= break_minutes <= 120:
@@ -39,3 +50,5 @@ def set_preferences(*, study_start: time, study_end: time,
                      (study_start.strftime('%H:%M'),study_end.strftime('%H:%M'),break_minutes))
         if study_days is not None:
             conn.execute('UPDATE preferences SET study_days=? WHERE id=1', (study_days,))
+        if max_daily_minutes is not None:
+            conn.execute('UPDATE preferences SET max_daily_minutes=? WHERE id=1', (max_daily_minutes,))

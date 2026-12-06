@@ -94,7 +94,7 @@ def test_feasibility_yes_no_and_overdue(db_path):
     assert 'Huge project' in text and '**not fully**' in text
     create_task(title='Old reading', description='', category='Study', deadline=NOW - timedelta(hours=5),
                 estimated_minutes=30, importance=2, difficulty=1, now=NOW - timedelta(days=2), path=db_path)
-    assert 'Already overdue' in ask('Can I finish all my tasks in time?', db_path)['text']
+    assert ask('Can I finish all my tasks in time?', db_path)['text'].startswith('**1 task(s) already overdue:** #3 Old reading')  # version 1.4: overdue first
 
 
 def test_today_answer_lists_classes(db_path):

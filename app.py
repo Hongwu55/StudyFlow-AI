@@ -20,20 +20,22 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from src.calendar_service import calendar_items, day_agenda, week_start
+from src.calendar_service import calendar_items, day_agenda, ics_export
 from src.chatbot_service import (ChatbotError, answer_question, confirm_action,
-                                 is_local_endpoint, llm_settings)
+                                 is_local_endpoint, llm_settings, schedule_preview)
 from src.data_service import export_all_data, reset_all_data
 from src.evaluation_service import read_only_audit, sus_score
 from src.event_service import EVENT_TYPES, create_event, delete_event, list_events, update_event
 from src.insights_service import productivity_insights
-from src.preference_service import STUDY_PRESETS, WEEKDAY_NAMES, get_preferences, set_preferences
+from src.preference_service import (DEFAULT_DAILY_MINUTES, STUDY_PRESETS, WEEKDAY_NAMES, get_preferences,
+                                    set_preferences)
 from src.priority_service import HIGH_THRESHOLD, MEDIUM_THRESHOLD, WEIGHTS, rank_tasks
 from src.reminder_service import (SNOOZE_OPTIONS, due_reminders, get_reminder_settings,
                                   is_quiet_hour, list_reminders, respond_to_reminder,
                                   set_reminder_settings, sync_reminders)
-from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, delete_study_block, generate_schedule,
-                                    list_study_blocks, reschedule_study_block, save_study_blocks)
+from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, daily_limit, delete_study_block, done_minutes,
+                                    generate_schedule, list_study_blocks, reschedule_study_block,
+                                    save_study_blocks, set_block_done)
 from src import public_mode
 from src.security import attempt_unlock, configured_passcode, lockout_remaining
 from src.storage import TIME_ZONE, init_db, local_now, record_activity, set_database_resolver
@@ -41,7 +43,7 @@ from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_ta
                               find_duplicates, get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
-APP_VERSION = '1.3 (CP2 final)'
+APP_VERSION = '1.4 (CP2 final)'
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Study session': '#2563EB', 'Deadline': '#DC2626'}
 DATA_ERRORS = (ValueError, LookupError, sqlite3.Error)
 
@@ -75,6 +77,19 @@ def render_flash() -> None:
 def fmt_dt(value: str | datetime) -> str:
     moment = value if isinstance(value, datetime) else datetime.fromisoformat(value)
     return moment.strftime('%a %d %b %Y, %I:%M %p')
+
+
+def iso_minutes(value) -> str:
+    """A date-time cell from the plan editor (Timestamp, datetime or text) as 'YYYY-MM-DDTHH:MM'."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return ''
+    if isinstance(value, str):
+        text = value.strip().replace(' ', 'T')
+        try:
+            return datetime.fromisoformat(text).isoformat(timespec='minutes')
+        except ValueError:
+            return text
+    return pd.Timestamp(value).to_pydatetime().replace(tzinfo=None).isoformat(timespec='minutes')
 
 
 def show_table(rows, **kwargs) -> None:
@@ -112,8 +127,37 @@ def missed_sessions(now: datetime, days: int = 14) -> list[dict]:
     """Saved sessions that have ended in the last ``days`` days for tasks that are still unfinished."""
     open_ids = {t['id'] for t in list_tasks() if t['status'] != 'Completed'}
     since = now - timedelta(days=days)
-    return [b for b in list_study_blocks() if b['task_id'] in open_ids
+    return [b for b in list_study_blocks() if b['task_id'] in open_ids and not b.get('completed_at')
             and since <= datetime.fromisoformat(b['end_at']) <= now]
+
+
+def complete_selected(ids: list[int], key: str) -> None:
+    """Version 1.4: tick rows in a task table, then one click marks them all completed."""
+    if st.button(f'✓ Mark {len(ids)} selected task(s) completed' if ids else '✓ Mark selected tasks completed',
+                 disabled=not ids, key=f'{key}_complete', type='primary' if ids else 'secondary'):
+        now = local_now()
+        for tid in ids:
+            set_task_status(tid, 'Completed', now=now)
+        flash_success(f'{len(ids)} task(s) marked as completed. Their future study sessions were released.')
+
+
+def selectable_tasks(rows: list[dict], key: str) -> list[int]:
+    """Task table whose rows can be ticked (row selection); returns the IDs of ticked unfinished tasks."""
+    event = st.dataframe(rows, hide_index=True, width='stretch', on_select='rerun',
+                         selection_mode='multi-row', key=key)
+    picked = getattr(getattr(event, 'selection', None), 'rows', None) or []
+    return [rows[i]['ID'] for i in picked if 0 <= i < len(rows) and rows[i]['Progress'] != 'Completed']
+
+
+def session_done_button(block: dict, key: str, container=None) -> None:
+    target = container or st
+    if block.get('completed_at'):
+        if target.button('↩ Not done', key=f'{key}_undo_{block["id"]}', help='Undo “done” for this session.'):
+            set_block_done(block['id'], False, now=local_now())
+            flash_success('Session marked as not done.')
+    elif target.button('✓ Done', key=f'{key}_done_{block["id"]}', help='I studied in this session.'):
+        set_block_done(block['id'], True, now=local_now())
+        flash_success(f"Session for “{block['task_title']}” marked as done. Its time counts as studied.")
 
 
 SORT_KEYS = {'Priority (highest first)': None,
@@ -152,6 +196,7 @@ GETTING_STARTED = dedent('''
     3. **See what to do first** on this dashboard or in 🧠 Priority Recommendations (each rank is explained).
     4. **Plan your study time** in 📆 Schedule Recommendations, then keep or edit the suggested blocks.
     5. **Ask the assistant** in 💬 AI Chatbot, e.g. “Help me plan my day” or “I have an exam next week”.
+    6. **Tick off your work:** mark study sessions ✓ Done and tasks completed, so StudyFlow knows what is left.
 
     Reminders appear in 🔔 Reminder Centre while the app is open. Your study hours and days are in ⚙️ Preferences.''')
 
@@ -190,11 +235,48 @@ def dashboard() -> None:
         if today_items:
             show_table(agenda_rows(today_items))
         else:
-            st.caption('Nothing scheduled today. Use “Plan study” to place study blocks.')
+            st.caption('Nothing scheduled today.')
+        today_blocks = [b for b in list_study_blocks() if datetime.fromisoformat(b['start_at']).date() == now.date()
+                        and b['status'] != 'Completed']
+        started = [b for b in today_blocks if datetime.fromisoformat(b['start_at']) <= now]
+        if started:   # version 1.4: tick off sessions without leaving the dashboard
+            st.caption('Finished a study session? Mark it done so its time counts as studied.')
+            for blk in started[-4:]:
+                text_col, button_col = st.columns([3, 1], vertical_alignment='center')
+                state = '✅ ' if blk.get('completed_at') else ''
+                text_col.write(f"{state}{blk['task_title']} · {datetime.fromisoformat(blk['start_at']):%I:%M %p}–"
+                               f"{datetime.fromisoformat(blk['end_at']):%I:%M %p}")
+                session_done_button(blk, 'dash', button_col)
+        if not today_blocks and any(t['status'] != 'Completed' for t in tasks):
+            # Version 1.4: suggest today's study blocks right here, one click to save them.
+            try:
+                suggested = [b for b in schedule_preview(now=now)['blocks']
+                             if datetime.fromisoformat(b['start_at']).date() == now.date()]
+            except DATA_ERRORS:
+                suggested = []
+            if suggested:
+                with st.container(border=True):
+                    st.markdown("**💡 Suggested study blocks for today** (not saved yet)")
+                    show_table([{'Task': b['task_title'], 'Time': f"{datetime.fromisoformat(b['start_at']):%I:%M %p}"
+                                 f" – {datetime.fromisoformat(b['end_at']):%I:%M %p}",
+                                 'Priority': b['priority_level']} for b in suggested])
+                    if st.button("💾 Save today's suggested blocks", type='primary', key='dash_save_today'):
+                        try:
+                            count = save_study_blocks([{k: b[k] for k in ('task_id', 'start_at', 'end_at')}
+                                                       for b in suggested], now=local_now(),
+                                                      proposed_count=len(suggested), edited_count=0)
+                        except DATA_ERRORS as exc:
+                            st.error(f'Could not save: {exc}')
+                        else:
+                            flash_success(f'Saved {count} study block(s) for today. You will get a reminder '
+                                          'before each one.')
+            else:
+                st.caption('No free study time is left today. Use “Plan study” to plan the coming days.')
         missed = missed_sessions(now)
         if missed:
-            st.warning(f'{len(missed)} study session(s) in the last two weeks have passed while their task is '
-                       'still unfinished. That time is not counted as done.')
+            st.warning(f'{len(missed)} study session(s) in the last two weeks have passed without being marked '
+                       'done. If you studied then, mark them done in Schedule Recommendations; otherwise re-plan '
+                       'the missed time.')
             st.button('🔁 Re-plan missed work', key='dash_replan', on_click=go_to,
                       args=('📆 Schedule Recommendations',), kwargs={'replan_request': True})
         st.subheader('✅ My tasks — what to work on first')
@@ -205,10 +287,12 @@ def dashboard() -> None:
             top = active_ranked[0]
             st.info(f"**Recommended first: {top['title']}** · {top['priority_level']} priority "
                     f"({top['priority_score']:.1f}/100). {top['priority_reason']}")
-            show_table([{k: r[k] for k in ('Status', 'Task', 'Deadline (MYT)', 'Priority', 'Duration (min)')}
-                        for r in task_rows(active_ranked[:6], now)])
-            st.caption(STATUS_LEGEND + ' · Full list in Task Management; scoring explained in Priority '
-                       'Recommendations.')
+            rows = [{k: r[k] for k in ('ID', 'Status', 'Task', 'Deadline (MYT)', 'Priority', 'Duration (min)',
+                                       'Progress')} for r in task_rows(active_ranked[:6], now)]
+            picked = selectable_tasks(rows, 'dash_tasks')
+            complete_selected(picked, 'dash_tasks')
+            st.caption(STATUS_LEGEND + ' · Tick a row, then press the button to mark it completed. Full list in '
+                       'Task Management; scoring explained in Priority Recommendations.')
     with right:
         st.subheader('💬 Ask the assistant')
         with st.form('dash_ask', clear_on_submit=False, border=True):
@@ -320,8 +404,10 @@ def task_management() -> None:
         if not shown:
             st.info('No tasks match your search or filters. Change a filter or add a task.')
             return
-        show_table(task_rows(shown, now, sort))
-        st.caption(f'{len(shown)} of {len(tasks)} task(s) shown · ' + STATUS_LEGEND)
+        picked = selectable_tasks(task_rows(shown, now, sort), 'task_table')
+        complete_selected(picked, 'task_table')
+        st.caption(f'{len(shown)} of {len(tasks)} task(s) shown · ' + STATUS_LEGEND
+                   + ' · Tick rows to mark several tasks completed at once.')
         choices = {f"#{t['id']} · {t['title']}": t['id'] for t in shown}
         selected_id = choices[st.selectbox('Choose a task to edit', list(choices))]
         task = get_task(selected_id)
@@ -342,16 +428,22 @@ def task_management() -> None:
                                                value=task['estimated_minutes'], step=15)
                 new_difficulty = st.slider('Edit difficulty', 1, 5, value=task['difficulty'])
             new_status = st.selectbox('Task status', STATUSES, index=STATUSES.index(task['status']))
+            release = st.checkbox('Remove saved study sessions that no longer fit', key=f'release_{selected_id}',
+                                  help='Needed when an earlier deadline or a shorter estimate leaves saved '
+                                       'sessions after the deadline or more planned time than the estimate.')
             if st.form_submit_button('Save changes', type='primary'):
                 try:
-                    update_task(selected_id, title=new_title, description=new_desc,
-                                category=new_category, deadline=join_datetime(new_date, new_time),
-                                estimated_minutes=int(new_duration), importance=new_importance,
-                                difficulty=new_difficulty, status=new_status, now=local_now())
+                    removed = update_task(selected_id, title=new_title, description=new_desc,
+                                          category=new_category, deadline=join_datetime(new_date, new_time),
+                                          estimated_minutes=int(new_duration), importance=new_importance,
+                                          difficulty=new_difficulty, status=new_status, now=local_now(),
+                                          release_conflicting_blocks=release)
                 except DATA_ERRORS as exc:
                     st.error(str(exc))
                 else:
-                    flash_success('Task updated.')
+                    flash_success('Task updated.' + (f' {removed} saved study session(s) that no longer fit were '
+                                                     'removed; generate a new plan if you need more time.'
+                                                     if removed else ''))
         if task['status'] != 'Completed' and st.button('✓ Mark completed', key=f'done_{selected_id}'):
             set_task_status(selected_id, 'Completed', now=local_now())
             flash_success('Task marked as completed. Future study sessions for it were released.')
@@ -455,15 +547,21 @@ def schedule_recommendations() -> None:
         return
     preferences = get_preferences()
     days_text = ', '.join(WEEKDAY_NAMES[int(c)] for c in preferences.get('study_days') or '0123456')
+    limit = daily_limit(preferences)
     st.write(f"**Study hours:** {preferences['study_start']}–{preferences['study_end']} on {days_text} · "
-             f"**Break:** {preferences['break_minutes']} min · fixed events and saved sessions are treated as busy.")
+             f"**Break:** {preferences['break_minutes']} min · **Daily limit:** "
+             + (f'{limit / 60:g} h of study per day' if limit else 'none')
+             + ' · fixed events and saved sessions are treated as busy.')
     missed = missed_sessions(now)
     if missed:
         with st.container(border=True):
-            st.warning(f'**{len(missed)} missed or past study session(s)** for unfinished tasks. Past sessions are '
-                       'not counted as done, so a new plan places the remaining time in your next free slots '
-                       'before each deadline. If you did study then, lower the task\'s estimated duration first.')
-            show_table([{'Task': b['task_title'], 'Was planned (MYT)': fmt_dt(b['start_at'])} for b in missed[:8]])
+            st.warning(f'**{len(missed)} missed or past study session(s)** for unfinished tasks that were not marked '
+                       'done. If you studied then, press **✓ Done** below so the time counts. Otherwise a new plan '
+                       'places the remaining time in your next free slots before each deadline.')
+            for blk in missed[:6]:
+                text_col, button_col = st.columns([4, 1], vertical_alignment='center')
+                text_col.write(f"{blk['task_title']} · was planned {fmt_dt(blk['start_at'])}")
+                session_done_button(blk, 'missed', button_col)
             replan = st.button('🔁 Re-plan missed work', type='primary', key='replan_missed')
     else:
         replan = False
@@ -494,15 +592,20 @@ def schedule_recommendations() -> None:
             st.caption('Auto mode compared both orderings and kept the one that fits more work before deadlines:')
             show_table(alt_rows)
         if preview['blocks']:
-            st.write('Edit **Start / End** (`YYYY-MM-DD HH:MM`) or untick **Include** to reject a block. '
+            st.warning('⚠️ **These blocks are not saved yet.** Press **Save selected study blocks** below to add '
+                       'them to your calendar and get reminders.')
+            st.write('Change **Start / End** with the date-time picker or untick **Include** to reject a block. '
                      'Every selected block is re-validated before saving.')
             editable = pd.DataFrame([{'Include': True, 'Task': blk['task_title'],
                                       'Priority': f"{blk['priority_level']} ({blk['priority_score']:.1f})",
-                                      'Start (MYT)': blk['start_at'].replace('T', ' '),
-                                      'End (MYT)': blk['end_at'].replace('T', ' '),
+                                      'Start (MYT)': datetime.fromisoformat(blk['start_at']),
+                                      'End (MYT)': datetime.fromisoformat(blk['end_at']),
                                       'Minutes': blk['duration_minutes']} for blk in preview['blocks']])
+            picker = {'format': 'ddd D MMM YYYY, HH:mm', 'step': 900}
             edited = st.data_editor(editable, hide_index=True, width='stretch', num_rows='fixed',
                                     disabled=['Task', 'Priority', 'Minutes'],
+                                    column_config={'Start (MYT)': st.column_config.DatetimeColumn('Start (MYT)', **picker),
+                                                   'End (MYT)': st.column_config.DatetimeColumn('End (MYT)', **picker)},
                                     key=f"plan_editor_{st.session_state.get('plan_preview_version', 0)}")
             if st.button('Save selected study blocks', type='primary'):
                 chosen, edited_count = [], 0
@@ -510,9 +613,8 @@ def schedule_recommendations() -> None:
                     if not row['Include']:
                         continue
                     item = preview['blocks'][idx]
-                    start, end = str(row['Start (MYT)']).strip(), str(row['End (MYT)']).strip()
-                    edited_count += (start != item['start_at'].replace('T', ' ')
-                                     or end != item['end_at'].replace('T', ' '))
+                    start, end = iso_minutes(row['Start (MYT)']), iso_minutes(row['End (MYT)'])
+                    edited_count += (start != item['start_at'] or end != item['end_at'])
                     chosen.append({'task_id': item['task_id'], 'start_at': start, 'end_at': end})
                 try:
                     count = save_study_blocks(chosen, now=local_now(), proposed_count=len(preview['blocks']),
@@ -540,13 +642,22 @@ def schedule_recommendations() -> None:
     if not blocks:
         st.info('No study sessions saved yet. Generate a recommendation and accept the blocks you want.')
     else:
+        studied = done_minutes(blocks)
         show_table([{'ID': blk['id'], 'Task': blk['task_title'], 'Start (MYT)': fmt_dt(blk['start_at']),
                      'End (MYT)': fmt_dt(blk['end_at']),
-                     'Status': ('Upcoming' if datetime.fromisoformat(blk['end_at']) > now else
+                     'Status': ('✅ Done' if blk.get('completed_at') else
+                                'Upcoming' if datetime.fromisoformat(blk['end_at']) > now else
                                 'Past · task done' if blk['task_id'] not in open_ids else 'Missed or past')}
                     for blk in blocks])
-        choices = {f"#{blk['id']} · {blk['task_title']} · {fmt_dt(blk['start_at'])}": blk for blk in blocks}
+        if studied:
+            st.caption('Studied so far (sessions marked done): ' + ', '.join(
+                f"{next(b['task_title'] for b in blocks if b['task_id'] == tid)} {mins} min"
+                for tid, mins in studied.items()) + '. Done time counts towards each task’s estimate.')
+        choices = {f"#{blk['id']} · {blk['task_title']} · {fmt_dt(blk['start_at'])}"
+                   + (' · done' if blk.get('completed_at') else ''): blk for blk in blocks}
         item = choices[st.selectbox('Choose a saved session', list(choices), key='saved_block_choice')]
+        if datetime.fromisoformat(item['start_at']) <= now or item.get('completed_at'):
+            session_done_button(item, 'saved')
         a = datetime.fromisoformat(item['start_at'])
         b = datetime.fromisoformat(item['end_at'])
         with st.form(f'reschedule_{item["id"]}'):
@@ -580,7 +691,11 @@ def schedule_recommendations() -> None:
         5. Split long tasks into blocks no longer than the chosen maximum.
         6. **Auto** also tries earliest-deadline-first and keeps it only if it leaves less work unscheduled.
         7. Only your chosen study days are used. A gap of your break length is kept between blocks.
-        8. Missed sessions are not counted as done, so **Re-plan missed work** moves that time to the next free slots.
+        8. At most your **daily limit** (4 hours by default, set in Preferences) is planned per day, and each task
+           first gets at most 2 hours a day so long tasks are spread over several days.
+        9. For an exam task, the two hours after the exam time are kept free.
+        10. Sessions you mark **✓ Done** count as studied. Missed sessions that are not marked done are not
+            counted, so **Re-plan missed work** moves that time to the next free slots.
 
         **Limitations:** a greedy heuristic, not a globally optimal optimiser. Saved sessions are plans,
         not proof that work was completed.'''))
@@ -601,6 +716,9 @@ def calendar_chart(items: list[dict], start: date, days: int) -> alt.Chart:
     frame = pd.DataFrame(rows, columns=['Day', 'Start', 'End', 'Kind', 'Title', 'Detail', 'When'])
     lo = min([7.0] + [floor(r['Start']) for r in rows])
     hi = max([23.0] + [ceil(r['End']) for r in rows])
+    frame['Label'] = frame['Title'].str.slice(0, 30)
+    frame['Mid'] = (frame['Start'] + frame['End']) / 2
+    frame['Wide'] = (frame['End'] - frame['Start']) >= 1.0   # labels are cut to the bar width (version 1.4)
     base = alt.Chart(frame).encode(
         y=alt.Y('Day:N', sort=labels, scale=alt.Scale(domain=labels), title=None),
         color=alt.Color('Kind:N', scale=alt.Scale(domain=list(KIND_COLOURS), range=list(KIND_COLOURS.values())),
@@ -608,34 +726,48 @@ def calendar_chart(items: list[dict], start: date, days: int) -> alt.Chart:
         tooltip=['Kind', 'Title', 'When', 'Detail'])
     x_axis = alt.X('Start:Q', scale=alt.Scale(domain=[lo, hi]), title='Hour of day (MYT)',
                    axis=alt.Axis(tickMinStep=1, values=list(range(int(lo), int(hi) + 1))))
-    bars = base.transform_filter(alt.datum.Kind != 'Deadline').mark_bar(cornerRadius=4, opacity=0.9).encode(
-        x=x_axis, x2='End:Q')
+    bars = base.transform_filter(alt.datum.Kind != 'Deadline').mark_bar(
+        cornerRadius=4, opacity=0.9, height={'band': 0.8}).encode(x=x_axis, x2='End:Q')
+    labels_layer = alt.Chart(frame).transform_filter(
+        (alt.datum.Kind != 'Deadline') & alt.datum.Wide).mark_text(
+        fontSize=11, fontWeight='bold',
+        limit=alt.expr(f'max(0, (datum.End - datum.Start) / {hi - lo} * width - 8)')).encode(
+        color=alt.condition(alt.datum.Kind == 'Fixed event', alt.value('#1E293B'), alt.value('white')),
+        x=alt.X('Mid:Q', scale=alt.Scale(domain=[lo, hi])), y=alt.Y('Day:N', sort=labels, scale=alt.Scale(domain=labels)),
+        text='Label:N', tooltip=['Kind', 'Title', 'When', 'Detail'])
     diamonds = base.transform_filter(alt.datum.Kind == 'Deadline').mark_point(
         shape='diamond', size=170, filled=True, opacity=1).encode(x=x_axis)
-    return (bars + diamonds).properties(height=max(240, 46 * days))
+    return (bars + labels_layer + diamonds).properties(height=max(300, 70 * days))
 
 
 def weekly_calendar() -> None:
     now = local_now()
     st.title('🗓️ Weekly calendar')
     st.caption('Classes and commitments, saved study sessions and deadlines in one view (FR6).')
+    # Version 1.4: a rolling 7-day view that starts today (so on a Sunday the coming week is visible),
+    # moved 7 days at a time.
     offset = st.session_state.get('calendar_week_offset', 0)
-    c1, c2, c3 = st.columns([1, 2, 1])
-    if c1.button('◀ Previous week'):
+    c1, c2, c3, c4 = st.columns([1, 1, 2, 1])
+    if c1.button('◀ Previous 7 days'):
         st.session_state['calendar_week_offset'] = offset - 1
         st.rerun()
-    if c3.button('Next week ▶'):
+    if c2.button('Today', disabled=offset == 0):
+        st.session_state['calendar_week_offset'] = 0
+        st.rerun()
+    if c4.button('Next 7 days ▶'):
         st.session_state['calendar_week_offset'] = offset + 1
         st.rerun()
-    start = week_start(now.date()) + timedelta(weeks=offset)
-    c2.markdown(f"<div style='text-align:center'><b>Week of {start:%d %B %Y}</b></div>", unsafe_allow_html=True)
+    start = now.date() + timedelta(weeks=offset)
+    c3.markdown(f"<div style='text-align:center'><b>{start:%a %d %b} – {start + timedelta(days=6):%a %d %b %Y}"
+                "</b></div>", unsafe_allow_html=True)
     items = calendar_items(start=start, days=7, now=now)
     if not items:
-        st.info('Nothing in this week yet. Add fixed events, tasks with deadlines, or save a study plan.')
+        st.info('Nothing in these 7 days yet. Add fixed events, tasks with deadlines, or save a study plan.')
     else:
         st.altair_chart(calendar_chart(items, start, 7), width='stretch')
         counts = {k: sum(i['kind'] == k for i in items) for k in KIND_COLOURS}
-        st.caption(' · '.join(f'{v} {k.lower()}(s)' for k, v in counts.items()) + ' this week. Hover for details.')
+        st.caption(' · '.join(f'{v} {k.lower()}(s)' for k, v in counts.items())
+                   + ' in these 7 days. ◆ marks a deadline. Hover for details.')
     day_options = [start + timedelta(days=i) for i in range(7)]
     default = day_options.index(now.date()) if now.date() in day_options else 0
     chosen = st.radio('Daily agenda', day_options, index=default, horizontal=True,
@@ -645,6 +777,16 @@ def weekly_calendar() -> None:
         show_table(agenda_rows(agenda))
     else:
         st.caption(f'No items on {chosen:%A %d %B}.')
+    st.divider()
+    st.subheader('📲 Get alerts on your phone')
+    st.write('Download your classes, saved study sessions and deadlines for the next 60 days as a calendar file '
+             'and import it into Google Calendar, Outlook or your phone calendar. It then alerts you 15 minutes '
+             'before each study session and one day and one hour before each deadline, even when StudyFlow is '
+             'closed.')
+    st.download_button('⬇️ Download calendar file (.ics)', data=ics_export(now=now),
+                       file_name='studyflow_calendar.ics', mime='text/calendar')
+    st.caption('The file is a copy: download it again after you change your plan. Google Calendar: Settings → '
+               'Import & export → Import.')
 
 
 # ------------------------------------------------------------------------ reminders
@@ -697,15 +839,27 @@ def reminder_centre() -> None:
     upcoming = [r for r in history if r['status'] in ('Pending', 'Snoozed')
                 and datetime.fromisoformat(r['scheduled_at']) > now]
     if upcoming:
-        show_table([{'Task': r['task_title'], 'Kind': r['kind'], 'Reminder (MYT)': fmt_dt(r['scheduled_at']),
-                     'Deadline/session (MYT)': fmt_dt(r['target_at']), 'Priority': r['priority_level'],
-                     'Status': r['status']} for r in upcoming[:50]])
+        # Version 1.4: one row per deadline or session, listing all its reminder times, instead of one row each.
+        groups: dict[tuple, list[dict]] = {}
+        for r in sorted(upcoming, key=lambda x: x['scheduled_at']):
+            groups.setdefault((r['task_title'], r['kind'].split()[0], r['target_at']), []).append(r)
+        show_table([{'Task': title, 'For': 'Deadline' if kind.lower().startswith('deadline') else 'Study session',
+                     'Deadline/session (MYT)': fmt_dt(target),
+                     'Reminders at (MYT)': ' · '.join(datetime.fromisoformat(r['scheduled_at']).strftime('%a %d %b %I:%M %p')
+                                                       for r in items),
+                     'Priority': items[0]['priority_level'],
+                     'Status': 'Snoozed' if any(r['status'] == 'Snoozed' for r in items) else 'Pending'}
+                    for (title, kind, target), items in sorted(groups.items(), key=lambda g: g[0][2])][:40])
+        st.caption(f'{len(upcoming)} reminder(s) for {len(groups)} deadline(s) and session(s).')
     else:
         st.caption('No scheduled upcoming reminders. Add tasks and future study sessions to generate alerts.')
     with st.expander('Reminder history and audit trail'):
-        filter_status = st.selectbox('Show status', ['All', 'Pending', 'Snoozed', 'Acknowledged', 'Dismissed',
-                                                     'Cancelled'], key='reminder_status_filter')
-        rows = history if filter_status == 'All' else [r for r in history if r['status'] == filter_status]
+        handled = 'Handled (acknowledged, dismissed, cancelled)'
+        filter_status = st.selectbox('Show status', [handled, 'All', 'Pending', 'Snoozed', 'Acknowledged',
+                                                     'Dismissed', 'Cancelled'], key='reminder_status_filter')
+        rows = (history if filter_status == 'All' else
+                [r for r in history if r['status'] not in ('Pending', 'Snoozed')] if filter_status == handled else
+                [r for r in history if r['status'] == filter_status])
         if rows:
             show_table([{'Task': r['task_title'], 'Type': r['kind'], 'Reminder': fmt_dt(r['scheduled_at']),
                          'Target': fmt_dt(r['target_at']), 'Status': r['status'], 'Snoozes': r['snooze_count']}
@@ -729,7 +883,8 @@ def reminder_centre() -> None:
 # ---------------------------------------------------------------------------- chatbot
 QUICK_QUESTIONS = ('What should I prioritise first?', 'Help me plan my day', 'Suggest a study plan for this week',
                    'What is due this week?', 'How much time should I study each day?',
-                   'Can I finish all my tasks in time?')
+                   'Can I finish all my tasks in time?', 'What classes do I have tomorrow?',
+                   'When am I busy this week?', 'I finished my task')
 
 
 def chatbot_page() -> None:
@@ -775,7 +930,29 @@ def chatbot_page() -> None:
             if item.get('meta'):
                 st.caption(item['meta'])
     pending = st.session_state.get('chat_pending_action')
-    if pending:
+    if pending and pending['action'] == 'save_blocks':
+        # Version 1.4: a plan suggestion can be saved straight from the chat. Typing a new question skips it.
+        with st.container(border=True):
+            st.info(f"{pending['count']} suggested study block(s) are not saved yet: " + '; '.join(
+                f"{b['task_title']} {fmt_dt(b['start_at'])}" for b in pending['blocks'][:4])
+                + ('…' if pending['count'] > 4 else '') + '.')
+            ok_col, cancel_col = st.columns(2)
+            if ok_col.button(f"💾 Save these {pending['count']} block(s)", type='primary', key='chat_save_blocks'):
+                try:
+                    outcome = confirm_action(pending, now=local_now())
+                except DATA_ERRORS as exc:
+                    st.session_state['chat_messages'].append(
+                        {'role': 'assistant', 'content': f'⚠️ Could not save the blocks: {exc} Ask for a new plan.'})
+                else:
+                    st.session_state['chat_messages'].append({'role': 'assistant', 'content': '✅ ' + outcome})
+                st.session_state.pop('chat_pending_action', None)
+                st.rerun()
+            if cancel_col.button('Not now', key='chat_skip_blocks'):
+                st.session_state.pop('chat_pending_action', None)
+                st.session_state['chat_messages'].append({'role': 'assistant',
+                                                          'content': 'Okay, the blocks were not saved.'})
+                st.rerun()
+    elif pending:
         with st.container(border=True):
             if pending['action'] == 'set_status':
                 st.warning(f"Pending confirmation: task #{pending['task_id']} “{pending['title']}” → "
@@ -808,9 +985,11 @@ def chatbot_page() -> None:
         st.rerun()
     typed = st.chat_input('Ask StudyFlow… e.g. “I have an exam next Monday” or “Move task #2 to Friday 5pm”',
                           max_chars=1000,
-                          disabled=bool(pending))
+                          disabled=bool(pending) and pending['action'] != 'save_blocks')
     question = typed or st.session_state.pop('chat_queued_question', None)
     if question:
+        if pending and pending['action'] == 'save_blocks':
+            st.session_state.pop('chat_pending_action', None)   # a new question skips the unsaved suggestion
         prior = [{'role': m['role'], 'content': m['content']} for m in st.session_state['chat_messages']]
         st.session_state['chat_messages'].append({'role': 'user', 'content': question})
         try:
@@ -940,16 +1119,22 @@ def fixed_schedule() -> None:
         with st.form('event_form', clear_on_submit=True):
             title = st.text_input('Event title *', placeholder='e.g. Software Engineering lecture')
             kind = st.selectbox('Event type', EVENT_TYPES)
-            day = st.date_input('Event date', value=local_now().date())
-            repeat = st.number_input('Repeat weekly for (weeks)', min_value=1, max_value=14, value=1,
+            day = st.date_input('Event date (first time)', value=local_now().date())
+            c0, c00 = st.columns(2)
+            repeat = c0.number_input('Repeat weekly for (weeks)', min_value=1, max_value=14, value=1,
                                      help='Create the same class for several consecutive weeks.')
+            also = c00.multiselect('Also on these weekdays (optional)', WEEKDAY_NAMES,
+                                   help='For a class held on several days, e.g. Monday and Wednesday. '
+                                        'The weekday of the event date is always included.')
             c1, c2 = st.columns(2)
             start = c1.time_input('Start time (MYT)', value=time(9, 0))
             end = c2.time_input('End time (MYT)', value=time(11, 0))
             if st.form_submit_button('Save fixed event', type='primary'):
                 created, problems = 0, []
-                for week in range(int(repeat)):
-                    when = day + timedelta(weeks=week)
+                weekdays = sorted({day.weekday(), *(WEEKDAY_NAMES.index(d) for d in also)})
+                monday = day - timedelta(days=day.weekday())
+                dates = [monday + timedelta(weeks=week, days=wd) for week in range(int(repeat)) for wd in weekdays]
+                for when in [d for d in dates if d >= day]:
                     try:
                         create_event(title=title, event_type=kind, start_at=join_datetime(when, start),
                                      end_at=join_datetime(when, end))
@@ -1021,12 +1206,19 @@ def preferences_page() -> None:
         break_mins = c3.number_input('Break between study blocks (min)', min_value=0, max_value=120,
                                      value=prefs['break_minutes'], step=5)
         saved_days = [WEEKDAY_NAMES[int(c)] for c in prefs.get('study_days') or '0123456']
-        days = st.multiselect('Study days', WEEKDAY_NAMES, default=saved_days,
+        d1, d2 = st.columns([2, 1])
+        days = d1.multiselect('Study days', WEEKDAY_NAMES, default=saved_days,
                               help='For example, leave out Sunday if you never study on Sundays.')
+        saved_limit = int(prefs.get('max_daily_minutes', DEFAULT_DAILY_MINUTES))
+        hours = d2.number_input('Most study per day (hours, 0 = no limit)', min_value=0.0, max_value=24.0,
+                                value=saved_limit / 60, step=0.5,
+                                help='New plans place at most this much study on one day and spread long '
+                                     'tasks over several days. Default 4 hours.')
         if st.form_submit_button('Save preferences', type='primary'):
             try:
                 set_preferences(study_start=start, study_end=end, break_minutes=int(break_mins),
-                                study_days=''.join(str(WEEKDAY_NAMES.index(d)) for d in days))
+                                study_days=''.join(str(WEEKDAY_NAMES.index(d)) for d in days),
+                                max_daily_minutes=int(round(hours * 60)))
             except DATA_ERRORS as exc:
                 st.error(str(exc))
             else:
@@ -1077,18 +1269,19 @@ def preferences_page() -> None:
 
 
 # ------------------------------------------------------------------------------- main
+# Version 1.4: pages in the order a student uses them (set up, plan, check); evaluation tools last.
 PAGES = {
     '🏠 Dashboard': dashboard,
     '✅ Task Management': task_management,
-    '🧠 Priority Recommendations': priority_recommendations,
+    '📅 Fixed Schedule': fixed_schedule,
     '📆 Schedule Recommendations': schedule_recommendations,
     '🗓️ Weekly Calendar': weekly_calendar,
-    '🔔 Reminder Centre': reminder_centre,
     '💬 AI Chatbot': chatbot_page,
+    '🔔 Reminder Centre': reminder_centre,
+    '🧠 Priority Recommendations': priority_recommendations,
     '📈 Productivity Insights': productivity_page,
-    '🔬 Evaluation Centre': evaluation_centre,
-    '📅 Fixed Schedule': fixed_schedule,
     '⚙️ Preferences & Privacy': preferences_page,
+    '🔬 Evaluation Centre': evaluation_centre,
 }
 
 
@@ -1160,12 +1353,12 @@ def public_sidebar(settings: dict) -> None:
 def main() -> None:
     st.set_page_config(page_title=APP_NAME, page_icon='🎓', layout='wide')
     st.markdown('''<style>
-        .block-container {padding-top: 1.4rem; max-width: 1280px;}
+        .block-container {padding-top: 3.2rem; max-width: 1280px;}
         div[data-testid="stMetric"] {border: 1px solid #E5EAF3; padding: .7rem; border-radius: .75rem;}
         [data-testid="stSidebar"] {background: #F5F8FC;}
         /* Version 1.3: phones and narrow windows -- less padding, smaller headings, readable tables */
         @media (max-width: 640px) {
-            .block-container {padding: 1rem .6rem 2rem .6rem;}
+            .block-container {padding: 3rem .6rem 2rem .6rem;}
             h1 {font-size: 1.55rem !important;}
             h2, h3 {font-size: 1.15rem !important;}
             div[data-testid="stMetric"] {padding: .45rem;}

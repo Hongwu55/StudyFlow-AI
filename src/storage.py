@@ -23,7 +23,7 @@ DEFAULT_DB = DATA_DIR / 'studyflow.sqlite3'
 
 ACTIVITY_TYPES = (
     'task_created', 'task_updated', 'task_completed', 'task_reopened', 'task_deleted',
-    'schedule_generated', 'schedule_saved', 'block_rescheduled', 'block_deleted',
+    'schedule_generated', 'schedule_saved', 'block_rescheduled', 'block_deleted', 'block_completed',
     'chat_answered', 'data_exported',
 )
 
@@ -179,6 +179,15 @@ def init_db(path: str | Path | None = None) -> None:
         columns = {row[1] for row in conn.execute('PRAGMA table_info(preferences)')}
         if 'study_days' not in columns:
             conn.execute("ALTER TABLE preferences ADD COLUMN study_days TEXT NOT NULL DEFAULT '0123456'")
+        # Version 1.4: the most study time the planner may place on one day (0 = no limit), so a plan does not
+        # pack five or more hours into one evening.
+        if 'max_daily_minutes' not in columns:
+            conn.execute('ALTER TABLE preferences ADD COLUMN max_daily_minutes INTEGER NOT NULL DEFAULT 240 '
+                         'CHECK(max_daily_minutes BETWEEN 0 AND 1440)')
+        # Version 1.4: a saved study session can be marked as done; its minutes then count as completed work.
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(study_blocks)')}
+        if 'completed_at' not in columns:
+            conn.execute('ALTER TABLE study_blocks ADD COLUMN completed_at TEXT')
 
 
 def utc_stamp(at: datetime | None = None) -> str:

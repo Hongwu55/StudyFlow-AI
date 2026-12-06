@@ -202,7 +202,7 @@ def test_study_days_limit_planning_and_free_time(db_path):
     assert plan['blocks'] and all(datetime.fromisoformat(b['start_at']).weekday() < 5 for b in plan['blocks'])
     free = {d['date']: d['free_minutes'] for d in free_study_minutes(now=NOW, days=7, preferences=prefs,
                                                                       events=[], blocks=[])}
-    assert free['2026-12-12'] == free['2026-12-13'] == 0 and free['2026-12-08'] == 480
+    assert free['2026-12-12'] == free['2026-12-13'] == 0 and free['2026-12-08'] == 240  # 8 h window, version 1.4 daily limit of 4 h
     # saving times without days keeps the days; an empty choice is refused
     set_preferences(study_start=time(8), study_end=time(18), break_minutes=10, path=db_path)
     assert get_preferences(path=db_path)['study_days'] == '01234'

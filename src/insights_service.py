@@ -111,6 +111,8 @@ def productivity_insights(*, now: datetime | None = None, days: int = 7,
             'plan_coverage_pct': _pct(covered, workload),
             'future_schedule_conflicts': conflicts,
             'schedules_generated': sum(a['event_type'] == 'schedule_generated' for a in activity),
+            'plans_saved': len(saved),   # version 1.4
+            'sessions_marked_done': sum(a['event_type'] == 'block_completed' for a in activity),
             'recommended_blocks_shown': proposed_total,
             'recommended_blocks_accepted': accepted_total,
             'recommended_blocks_edited_before_saving': edited_total,

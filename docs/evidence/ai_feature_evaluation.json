@@ -171,8 +171,8 @@
           "correct": true
         }
       ],
-      "mean_response_ms": 10.64,
-      "p95_response_ms": 18.08,
+      "mean_response_ms": 30.75,
+      "p95_response_ms": 47.13,
       "live_llm": "Not measured: requires an API key and consent."
     }
   ],
@@ -286,7 +286,7 @@
       "id": "S3",
       "scenario": "CP1-3 One 480-min report vs four 30-min tasks due tomorrow",
       "expected": "Short tasks planned before their deadline; long task split into ≤ 90-min blocks; 100%",
-      "actual": "short tasks planned=True; long task split into 6 blocks ≤ 90 min; allocated 600/600 min (100.0%), 0 conflict(s), Priority-first",
+      "actual": "short tasks planned=True; long task split into 8 blocks ≤ 90 min; allocated 600/600 min (100.0%), 0 conflict(s), Priority-first",
       "result": "Pass"
     },
     {
@@ -310,7 +310,7 @@
       "id": "S6",
       "scenario": "CP1-6 Only 19:00–22:00 available; 150-min task due tonight + 300-min task due in 2 days",
       "expected": "Auto ≥ priority-first allocation; unscheduled work reported; no conflicts",
-      "actual": "priority-first 66.7% (unscheduled: Lab write-up due tonight); auto 100.0% using Earliest-deadline-first",
+      "actual": "priority-first 73.3% (unscheduled: Lab write-up due tonight); auto 100.0% using Earliest-deadline-first",
       "result": "Pass"
     },
     {
@@ -454,7 +454,7 @@
       "id": "C05",
       "scenario": "Offline response time over the held-out questions (median of 3 runs each)",
       "expected": "p95 below 500 ms",
-      "actual": "mean 10.64 ms, p95 18.08 ms, max 32.74 ms",
+      "actual": "mean 30.75 ms, p95 47.13 ms, max 52.5 ms",
       "result": "Pass"
     }
   ]

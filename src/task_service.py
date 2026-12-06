@@ -125,27 +125,46 @@ def get_task(task_id: int, *, path: str | Path | None = None) -> dict | None:
 def update_task(task_id: int, *, title: str, description: str, category: str,
                 deadline: datetime, estimated_minutes: int,
                 importance: int, difficulty: int, status: str,
-                now: datetime | None = None, path: str | Path | None = None) -> None:
+                now: datetime | None = None, path: str | Path | None = None,
+                release_conflicting_blocks: bool = False) -> int:
+    """Update a task. Returns the number of saved study sessions removed (version 1.4).
+
+    Saved study periods are never invalidated silently: a new deadline before a saved session, or an estimate
+    below the saved study time, is refused unless ``release_conflicting_blocks`` is True, in which case the
+    sessions that no longer fit (the latest ones first) are removed in the same transaction.
+    """
     data = validate_task(title=title, description=description, category=category,
                          deadline=deadline, estimated_minutes=estimated_minutes,
                          importance=importance, difficulty=difficulty, status=status)
     now = checked_local(now)
+    removed = 0
     with db_connection(path) as conn:
         old = conn.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
         if old is None:
             raise LookupError('Task does not exist.')
-        # Do not silently invalidate saved study periods when editing a deadline or
-        # estimated duration. The student must edit or remove the planned blocks first.
         if status != 'Completed':
-            periods = conn.execute('SELECT start_at,end_at FROM study_blocks WHERE task_id=? AND end_at>?',
-                                   (task_id, now.isoformat(timespec='minutes'))).fetchall()
-            total_planned = sum(int((datetime.fromisoformat(r['end_at'])
-                                     - datetime.fromisoformat(r['start_at'])).total_seconds() / 60)
-                                for r in periods)
-            if total_planned > estimated_minutes:
-                raise ValueError('This duration is smaller than saved study time. Remove or edit saved blocks first.')
-            if any(datetime.fromisoformat(r['end_at']) > deadline for r in periods):
-                raise ValueError('The new deadline precedes a saved study block. Remove or edit the block first.')
+            periods = conn.execute('SELECT id,start_at,end_at FROM study_blocks WHERE task_id=? AND end_at>? '
+                                   'ORDER BY start_at', (task_id, now.isoformat(timespec='minutes'))).fetchall()
+
+            def minutes(r) -> int:
+                return int((datetime.fromisoformat(r['end_at'])
+                            - datetime.fromisoformat(r['start_at'])).total_seconds() / 60)
+            too_late = [r for r in periods if datetime.fromisoformat(r['end_at']) > deadline]
+            kept = [r for r in periods if r not in too_late]
+            drop = list(too_late)
+            while kept and sum(minutes(r) for r in kept) > estimated_minutes:
+                drop.append(kept.pop())   # remove the latest sessions first
+            if drop and not release_conflicting_blocks:
+                if too_late:
+                    raise ValueError('The new deadline precedes a saved study block. Remove or edit the block '
+                                     'first, or tick “Remove saved study sessions that no longer fit”.')
+                raise ValueError('This duration is smaller than saved study time. Remove or edit saved blocks '
+                                 'first, or tick “Remove saved study sessions that no longer fit”.')
+            for r in drop:
+                conn.execute('DELETE FROM study_blocks WHERE id=?', (r['id'],))
+                log_activity(conn, 'block_deleted', task_id=task_id, occurred_at=now,
+                             detail={'reason': 'task_edit'})
+            removed = len(drop)
         stamp = utc_stamp(now)
         completed_at = (old['completed_at'] or stamp) if status == 'Completed' else None
         conn.execute('''UPDATE tasks SET title=:title,description=:description,category=:category,
@@ -162,6 +181,7 @@ def update_task(task_id: int, *, title: str, description: str, category: str,
                          detail={**released, 'on_time': now <= deadline})
         elif status != 'Completed' and old['status'] == 'Completed':
             log_activity(conn, 'task_reopened', task_id=task_id, occurred_at=now)
+    return removed
 
 
 def set_task_status(task_id: int, status: str, *, now: datetime | None = None,

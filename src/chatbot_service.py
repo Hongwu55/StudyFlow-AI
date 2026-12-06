@@ -28,8 +28,9 @@ from src.event_service import list_events
 from src.preference_service import WEEKDAY_NAMES, get_preferences
 from src.priority_service import rank_tasks
 from src.reminder_service import list_reminders
-from src.scheduling_service import DEFAULT_BLOCK_MINUTES, free_study_minutes, generate_schedule, list_study_blocks
-from src.storage import record_activity
+from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, free_study_minutes, generate_schedule,
+                                    list_study_blocks, save_study_blocks)
+from src.storage import local_now, record_activity
 from src.task_service import (create_task, find_duplicates, get_task, list_tasks, set_task_status, update_task,
                               validate_task)
 
@@ -40,7 +41,7 @@ LOCAL_HOSTS = ('localhost', '127.0.0.1', '::1')
 MAX_QUESTION = 1000
 MAX_HISTORY = 6
 MAX_TASKS = 60
-MAX_EVENTS = 25
+MAX_EVENTS = 40
 MAX_STUDY = 30
 MAX_REMINDERS = 25
 PREVIEW_BLOCKS = 8
@@ -154,7 +155,7 @@ def student_snapshot(*, now: datetime, path: str | Path | None = None,
             for t in selected_tasks
         ],
         'upcoming_fixed_events': [
-            {'title': e['title'][:150], 'start_at': e['start_at'], 'end_at': e['end_at']}
+            {'title': e['title'][:150], 'type': e['event_type'], 'start_at': e['start_at'], 'end_at': e['end_at']}
             for e in events],
         'upcoming_study_sessions': [
             {'task_id': int(b['task_id']), 'task_title': b['task_title'][:150],
@@ -216,6 +217,47 @@ _ACTION = re.compile(
     r'(?:task\s*)?#(?P<id>[1-9]\d*)\s*(?:as\s+)?(?P<ending>complete|completed|unfinished|open)?\s*[.!]?\s*$',
     re.IGNORECASE,
 )
+
+
+# Version 1.4: completion by task name, e.g. "I finished my Software Engineering assignment",
+# "Mark database lab as done", "The database lab is done", "Complete the AI quiz revision".
+_DONE_FORMS = (
+    re.compile(r"^\s*i\s+(?:have\s+|'ve\s+)?(?:just\s+|already\s+|finally\s+)?(?:finished|completed|submitted|"
+               r"handed in|done)\s+(?:with\s+)?(?P<rest>.+?)\s*[.!]?\s*$", re.IGNORECASE),
+    re.compile(r'^\s*(?:please\s+)?(?:mark|set|tick(?:\s+off)?)\s+(?P<rest>.+?)\s+(?:as\s+)?(?:done|complete|completed|'
+               r'finished)\s*[.!]?\s*$', re.IGNORECASE),
+    re.compile(r'^\s*(?:please\s+)?(?:tick\s+off|complete|finish)\s+(?P<rest>.+?)\s*[.!]?\s*$', re.IGNORECASE),
+    re.compile(r'^\s*(?:the\s+|my\s+)?(?P<rest>.+?)\s+(?:is|are)\s+(?:now\s+)?(?:done|finished|completed|submitted)'
+               r'\s*[.!]?\s*$', re.IGNORECASE),
+)
+_VAGUE_TASK = re.compile(r"^\s*(?:(?:my|the|a|this|that|it|all|everything|tasks?|work|assignments?|homework|"
+                         r"one|everything)\s*)+$", re.IGNORECASE)
+
+
+def propose_done_by_name(message: str, *, history: Sequence[Mapping] = (),
+                         path: str | Path | None = None) -> dict | None:
+    """Recognise 'I finished <task name>' (version 1.4). Never makes DB changes."""
+    rest = None
+    for index, form in enumerate(_DONE_FORMS):
+        if m := form.match(message or ''):
+            rest = m.group('rest')
+            break
+    if rest is None or '#' in rest or '?' in message:
+        return None
+    tasks = _open_tasks(path)
+    task = match_task(rest, tasks, require_cue=False)
+    if task is None and _PRONOUN.fullmatch(rest.strip()):
+        task = task_from_history(history, tasks)
+    if task is not None:
+        return {'action': 'set_status', 'task_id': int(task['id']), 'title': task['title'],
+                'status': 'Completed', 'old_status': task['status']}
+    if index in (0, 1) and (_VAGUE_TASK.match(rest) or _PRONOUN.fullmatch(rest.strip())):
+        if not tasks:
+            return {'action': 'clarify', 'message': 'You have no unfinished tasks, so there is nothing to mark as done.'}
+        return {'action': 'clarify', 'message': 'Well done! Which task did you finish? Your unfinished tasks:\n'
+                + _task_list_text(tasks) + '\n\nReply with its name or number, for example '
+                f"“Mark task #{tasks[0]['id']} complete”. I will ask you to confirm before anything changes."}
+    return None
 
 
 def propose_status_action(message: str, *, path: str | Path | None = None) -> dict | None:
@@ -317,9 +359,14 @@ def parse_due(text: str, now: datetime) -> datetime | None:
             day = today + timedelta(days=n * (7 if m.group(2).startswith('week') else 1))
         elif re.search(r'\bnext week\b', s):
             day = today + timedelta(days=7)
-        elif m := re.search(rf'\b(?:next\s+|this\s+|on\s+)?({_WEEKDAY_ALT})\b', s):
-            delta = (WEEKDAYS[m.group(1)] - today.weekday()) % 7 or 7
-            day = today + timedelta(days=delta)
+        elif m := re.search(rf'\b(next\s+|this\s+|on\s+)?({_WEEKDAY_ALT})\b', s):
+            target = WEEKDAYS[m.group(2)]
+            if (m.group(1) or '').strip() == 'next':
+                # Version 1.4: "next Friday" is the Friday of next week (weeks start on Monday), so on a
+                # Monday it is 11 days away, not 4. Plain "Friday" / "this Friday" is the coming Friday.
+                day = today - timedelta(days=today.weekday()) + timedelta(days=7 + target)
+            else:
+                day = today + timedelta(days=(target - today.weekday()) % 7 or 7)
     except ValueError:
         return None
     if day is None:
@@ -554,8 +601,9 @@ def _statement_window(text: str, now: datetime) -> tuple[datetime, datetime, str
         return start, start + timedelta(days=7) - timedelta(minutes=1), f'next week ({start:%d %b}–' \
                                                                         f'{start + timedelta(days=6):%d %b})'
     if 'this week' in lower:
-        end = start_of_week + timedelta(days=7) - timedelta(minutes=1)
-        return now, end, 'this week'
+        # Version 1.4: the same window as "What is due this week?" (the next 7 days). The calendar week would
+        # leave only one day on a Sunday.
+        return now, now + timedelta(days=7), f'this week ({now:%d %b}–{now + timedelta(days=7):%d %b})'
     if _EXPLICIT_DATE.search(lower) and (day := parse_due(lower, now)) is not None:
         start = datetime.combine(day.date(), time(0, 0))
         return start, start + timedelta(days=1) - timedelta(minutes=1), f'{day:%A %d %B}'
@@ -633,12 +681,36 @@ def confirm_status_action(proposal: Mapping, *, now: datetime | None = None,
     return f"Task #{tid} ({current['title']}) updated to {proposal['status']}."
 
 
+def save_offer(intent: str, snapshot: Mapping, now: datetime) -> dict | None:
+    """Offer to save the suggested blocks shown in a plan answer (version 1.4). Nothing is saved here."""
+    preview = snapshot.get('suggested_schedule_preview') or {}
+    blocks = list(preview.get('blocks') or [])
+    if intent == 'today_plan':
+        if any(_iso_date(s['start_at']).date() == now.date() for s in snapshot.get('upcoming_study_sessions', [])):
+            return None
+        blocks = [b for b in blocks if _iso_date(b['start_at']).date() == now.date()]
+    elif intent != 'schedule_suggestion':
+        return None
+    if not blocks:
+        return None
+    return {'action': 'save_blocks', 'count': len(blocks),
+            'blocks': [{'task_id': int(b['task_id']), 'task_title': b['task_title'], 'start_at': b['start_at'],
+                        'end_at': b['end_at']} for b in blocks]}
+
+
 def confirm_action(proposal: Mapping, *, now: datetime | None = None,
                    path: str | Path | None = None) -> str:
-    """Execute a confirmed proposal (status change or new task)."""
+    """Execute a confirmed proposal (status change, new task, deadline move or suggested blocks)."""
     action = proposal.get('action')
     if action == 'set_status':
         return confirm_status_action(proposal, now=now, path=path)
+    if action == 'save_blocks':
+        blocks = [{'task_id': int(b['task_id']), 'start_at': b['start_at'], 'end_at': b['end_at']}
+                  for b in proposal.get('blocks', [])]
+        count = save_study_blocks(blocks, now=_checked_now(now) if now else local_now(), path=path,
+                                  proposed_count=len(blocks), edited_count=0)
+        return (f'Saved {count} study block(s). They are in Schedule Recommendations and on the Weekly Calendar, '
+                'and you will get a reminder before each one.')
     if action == 'update_deadline':
         return confirm_deadline_change(proposal, now=now, path=path)
     if action != 'create_task':
@@ -684,10 +756,14 @@ def _confirmation_text(proposal: Mapping) -> str:
     if proposal['action'] == 'set_status':
         return (f"Confirm updating task #{proposal['task_id']} “{proposal['title']}” "
                 f"from {proposal['old_status']} to {proposal['status']}? No changes have been made.")
-    return (f"Confirm adding task “{proposal['title']}” — {proposal['category']}, due "
+    text = (f"Confirm adding task “{proposal['title']}” — {proposal['category']}, due "
             f"{_iso_clock(proposal['deadline'])}, {proposal['estimated_minutes']} min, "
             f"importance {proposal['importance']}/5, difficulty {proposal['difficulty']}/5? "
             'No changes have been made. You can edit details later in Task Management.')
+    if proposal.get('category') == 'Exam':
+        text += (' For an exam, the due time is the start of the exam: the two hours after it are kept free of '
+                 'study blocks. If the paper is longer, add it in Fixed Schedule as well.')
+    return text
 
 
 # ---------------------------------------------------------------- offline NLU intents
@@ -713,6 +789,9 @@ INTENT_RULES: tuple[tuple[str, re.Pattern], ...] = tuple((name, re.compile(rx, r
                             r'\b(schedule|study plan|plan|timetable|study time|study blocks?|study sessions?)\b'
                             r'|\bwhen should i study\b|\bplan my (day|week|study|studies)\b'
                             r'|\bhelp me plan\b|\bstudy plan\b'),
+    # Version 1.4: "What classes do I have tomorrow?", "When am I busy this week?"
+    ('classes', r'^(?!.*\b(due|deadlines?|assignments?|submit\w*|ranked|priorit\w*)\b).*'
+                r'\b(classes|lectures|tutorials|lessons|commitments|(?<!how )busy|what do i have(?!\s+to\b))\b'),
     ('free_time', r'\b(free time|free slots?|available time|availability|how busy|spare time|time left)\b'
                   r'|\b(am i|are we|i am|i\'m) free\b|\bfree to (study|work|revise)\b'),
     ('today_plan', r'\b(today|tonight)\b.*\b(do|plan|focus|study|work|agenda)\b'
@@ -816,18 +895,25 @@ def _feasibility_answer(prompt: str, tasks: Sequence[Mapping], snapshot: Mapping
     overdue = [t for t in tasks if _iso_date(t['deadline']) < now]
     overdue_titles = {t['title'][:150] for t in overdue}
     short = [u for u in preview['unscheduled'] if u['title'] not in overdue_titles]
-    note = ''
+    # Version 1.4: overdue work is named first, so a "Yes" never hides a missed deadline.
+    head = ''
     if overdue:
-        note = ('\n\nAlready overdue, so it cannot be planned before its deadline: '
-                + ', '.join(f"#{t['id']} {t['title']}" for t in overdue) + '.')
+        head = (f"**{len(overdue)} task(s) already overdue:** "
+                + ', '.join(f"#{t['id']} {t['title']} (was due {_iso_clock(t['deadline'])})" for t in overdue[:5])
+                + '. They cannot be planned before their deadline: finish them first or ask your lecturer for an '
+                  f'extension, then say “Move task #{overdue[0]["id"]} to <new date>”.\n\n')
+    future = len(tasks) - len(overdue)
     if not short:
-        return (f"**Yes.** All {len(tasks) - len(overdue)} open task(s) with a future deadline fit in your free "
-                f"study hours before their deadlines, around your fixed events and saved sessions." + note)
+        if overdue and not future:
+            return head.rstrip()
+        return head + (f"**{'Your future deadlines fit' if overdue else 'Yes'}.** All {future} open task(s) with a "
+                       'future deadline fit in your free study hours before their deadlines, around your fixed '
+                       'events and saved sessions.')
     lines = [f"{u['title']}: {_minutes_text(u['remaining_minutes'])} not planned in the next 7 days"
              for u in short]
-    return ('**Not everything fits in the next 7 days:**\n' + _few(lines)
+    return (head + '**Not everything fits in the next 7 days:**\n' + _few(lines)
             + '\n\nIf a task is due later, the rest can be planned next week; otherwise extend your study '
-              'hours, move other work or shorten the estimate.' + note)
+              'hours or daily limit, move other work or shorten the estimate.')
 
 
 def _block_text(block: Mapping) -> str:
@@ -919,6 +1005,48 @@ def _cannot_finish_answer(prompt: str, tasks: Sequence[Mapping], snapshot: Mappi
     return '\n\n'.join(parts)
 
 
+def _classes_window(prompt: str, now: datetime) -> tuple[datetime, datetime, str]:
+    lower = prompt.lower()
+    if re.search(r'\b(today|tonight)\b', lower):
+        start = datetime.combine(now.date(), time(0, 0))
+        return start, start + timedelta(days=1), f'today ({now:%A %d %B})'
+    return _statement_window(prompt, now) or (now, now + timedelta(days=7), 'the next 7 days')
+
+
+def _classes_answer(prompt: str, tasks: Sequence[Mapping], snapshot: Mapping, now: datetime) -> str:
+    """'What classes do I have tomorrow?' / 'When am I busy this week?' (version 1.4).
+
+    Lists fixed events and saved study sessions per day in the asked window, plus deadlines in it.
+    """
+    start, end, label = _classes_window(prompt, now)
+    start = max(start, datetime.combine(now.date(), time(0, 0)))
+    rows: dict[date, list[tuple[datetime, str]]] = {}
+
+    def add(item_start: datetime, text: str) -> None:
+        rows.setdefault(item_start.date(), []).append((item_start, text))
+
+    for e in snapshot.get('upcoming_fixed_events', []):
+        a, b = _iso_date(e['start_at']), _iso_date(e['end_at'])
+        if a < end and b > start:
+            kind = f" ({e['type'].lower()})" if e.get('type') else ''
+            add(max(a, start), f"{e['title']}{kind} {a:%I:%M %p}–{b:%I:%M %p}")
+    for s in snapshot.get('upcoming_study_sessions', []):
+        a, b = _iso_date(s['start_at']), _iso_date(s['end_at'])
+        if a < end and b > start:
+            add(a, f"study session: {s['task_title']} {a:%I:%M %p}–{b:%I:%M %p}")
+    due = sorted((t for t in tasks if start <= _iso_date(t['deadline']) < end), key=lambda t: t['deadline'])
+    if not rows:
+        text = (f"**Nothing is scheduled for {label}.** You have no classes, fixed events or saved study "
+                'sessions then, so your study hours are free.')
+    else:
+        lines = [f"{day:%a %d %b}: " + '; '.join(t for _, t in sorted(items)) for day, items in sorted(rows.items())]
+        text = f"**Your classes and commitments for {label}:**\n" + _few(lines, max_items=8)
+    if due:
+        text += '\n\nDue in this period: ' + ', '.join(
+            f"#{t['id']} {t['title']} ({_iso_clock(t['deadline'])})" for t in due[:6]) + '.'
+    return text + '\n\nAdd or change classes in **Fixed Schedule**; the Weekly Calendar shows the same items.'
+
+
 def _reason_text(reason: str | None) -> str:
     """'Deadline has already passed.' -> 'deadline has already passed' (for inline use)."""
     text = (reason or '').strip().rstrip('.')
@@ -947,9 +1075,13 @@ def offline_answer(question: str, snapshot: Mapping) -> str:
                 'what is due on a date, today\'s plan, free study time, whether a task still fits before '
                 'its deadline, a schedule suggestion, saved study sessions, reminders, study preferences or '
                 'a specific task, how much time to study each day, or what to do when you cannot finish a task, '
-                'or ask why one task ranks above another. You can also say “Add task Lab report due Friday 5pm”, '
-                '“I have an exam next week”, “Move task #2 to Friday 5pm” or “Mark task #1 complete” (changes '
-                'always ask for confirmation). For open-ended help, configure an LLM API key and opt in.')
+                'or ask why one task ranks above another. Ask “What classes do I have tomorrow?” or “When am I '
+                'busy this week?” to see your timetable. You can also say “Add task Lab report due Friday 5pm”, '
+                '“I have an exam next week”, “Move task #2 to Friday 5pm”, “Mark task #1 complete” or “I finished '
+                'the lab report” (changes always ask for confirmation). After a study plan suggestion, press '
+                '**Save these blocks** to keep it. For open-ended help, configure an LLM API key and opt in.')
+    if intent == 'classes':
+        return _classes_answer(prompt, tasks, snapshot, now)
     if intent == 'cannot_finish':
         return _cannot_finish_answer(prompt, tasks, snapshot, now)
     if intent == 'workload':
@@ -969,7 +1101,9 @@ def offline_answer(question: str, snapshot: Mapping) -> str:
                          f"{top['priority_reason']}")
             return text + '\n\n' + SCORE_EXPLANATION
         return ('**Current priorities (explainable priority scoring):**\n' + _few([
-            f"#{t['id']} {t['title']} — {t['priority_level']} {t['priority_score']:.1f}/100; due {_iso_clock(t['deadline'])}"
+            f"#{t['id']} {t['title']} — {t['priority_level']} {t['priority_score']:.1f}/100; "
+            + (f"**overdue** (was due {_iso_clock(t['deadline'])})" if _iso_date(t['deadline']) < now
+               else f"due {_iso_clock(t['deadline'])}")
             for t in tasks[:7]]) + f"\n\nWhy #{tasks[0]['id']} first: {tasks[0]['priority_reason']}"
             + '\n\n' + _next_step(tasks, snapshot) + '\n\n' + SCORE_EXPLANATION)
     if intent == 'feasibility':
@@ -1198,6 +1332,7 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
     proposal, source = None, 'create_task'
     for source, propose in (
             ('set_status', lambda: propose_status_action(question, path=path)),
+            ('set_status', lambda: propose_done_by_name(question, history=history, path=path)),
             ('create_task', lambda: propose_create_action(question, now=now, path=path)),
             ('update_deadline', lambda: propose_move_action(question, now=now, history=history, path=path)),
             ('new_commitment', lambda: propose_from_statement(question, now=now, path=path))):
@@ -1226,6 +1361,11 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
         else:
             result = {'mode': 'offline', 'intent': intent, 'text': offline_answer(question, snapshot),
                       'proposal': None}
+            offer = save_offer(intent, snapshot, now)
+            if offer:
+                result['proposal'] = offer
+                result['text'] += (f"\n\nPress **Save these {offer['count']} block(s)** below to add them to your "
+                                   'schedule, or keep chatting to skip.')
     result['elapsed_ms'] = round((perf_counter() - started) * 1000, 2)
     if log:
         record_activity('chat_answered', occurred_at=now, path=path,
