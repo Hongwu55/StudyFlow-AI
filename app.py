@@ -123,7 +123,7 @@ TIMETABLE = '🗂️ Manage Timetable'
 TECHNICAL = '🛠️ Technical'
 SECTION_PAGES = {
     TIMETABLE: ('✅ Task Management', '📅 Fixed Schedule', '📆 Schedule Recommendations', '🗓️ Weekly Calendar'),
-    TECHNICAL: ('🧠 Priority Recommendations', '🔬 Evaluation Centre'),
+    TECHNICAL: ('🧠 Priority Recommendations', '📈 Productivity Insights', '🔬 Evaluation Centre'),
 }
 SECTION_VIEW_KEYS = {TIMETABLE: 'timetable_view', TECHNICAL: 'technical_view'}
 OVERVIEW = '📋 Overview'
@@ -160,15 +160,42 @@ def complete_selected(ids: list[int], key: str) -> None:
         now = local_now()
         for tid in ids:
             set_task_status(tid, 'Completed', now=now)
+        # A new table key clears the ticks: the old row numbers would otherwise select the rows that moved up.
+        st.session_state[f'{key}_round'] = st.session_state.get(f'{key}_round', 0) + 1
         flash_success(f'{len(ids)} task(s) marked as completed. Their future study sessions were released.')
 
 
 def selectable_tasks(rows: list[dict], key: str) -> list[int]:
     """Task table whose rows can be ticked (row selection); returns the IDs of ticked unfinished tasks."""
-    event = st.dataframe(rows, hide_index=True, width='stretch', on_select='rerun',
-                         selection_mode='multi-row', key=key)
+    event = st.dataframe(rows, hide_index=True, width='stretch', on_select='rerun', selection_mode='multi-row',
+                         key=f"{key}_{st.session_state.get(f'{key}_round', 0)}_{abs(hash(tuple(r['ID'] for r in rows)))}")
     picked = getattr(getattr(event, 'selection', None), 'rows', None) or []
     return [rows[i]['ID'] for i in picked if 0 <= i < len(rows) and rows[i]['Progress'] != 'Completed']
+
+
+def multi_delete(labels: dict[str, int], default_ids: list[int], noun: str, delete_one, key: str) -> None:
+    """Version 1.4: choose one or more items (or all shown), confirm, and delete them in one go."""
+    round_no = st.session_state.get(f'{key}_delete_round', 0)   # new widget keys after each deletion
+    pick_key = f'{key}_delete_pick_{round_no}'
+    if pick_key not in st.session_state:
+        st.session_state[pick_key] = [k for k, v in labels.items() if v in default_ids]
+    else:   # keep only items that are still listed
+        st.session_state[pick_key] = [k for k in st.session_state[pick_key] if k in labels]
+    picked = st.multiselect(f'{noun.capitalize()}s to delete (choose one or more)', list(labels), key=pick_key)
+    st.button('Select all shown', key=f'{key}_delete_all_{round_no}',
+              on_click=lambda: st.session_state.update({pick_key: list(labels)}))
+    confirmed = st.checkbox('I understand deletion is permanent', key=f'{key}_delete_confirm_{round_no}')
+    if st.button(f'Delete {len(picked)} {noun}(s)', disabled=not (confirmed and picked), key=f'{key}_delete_{round_no}'):
+        count = 0
+        for label in picked:
+            try:
+                delete_one(labels[label])
+                count += 1
+            except DATA_ERRORS:
+                pass   # already removed
+        st.session_state[f'{key}_delete_round'] = round_no + 1
+        st.session_state.pop('plan_preview', None)   # a plan preview may refer to removed items
+        flash_success(f'{count} {noun}(s) deleted.')
 
 
 def session_done_button(block: dict, key: str, container=None) -> None:
@@ -702,12 +729,9 @@ def schedule_recommendations() -> None:
                 else:
                     st.session_state.pop('plan_preview', None)
                     flash_success('Study session updated.')
-        with st.expander('Delete selected study session'):
-            confirm = st.checkbox('Confirm removal', key='confirm_study_block_delete')
-            if st.button('Delete saved session', disabled=not confirm):
-                delete_study_block(item['id'], now=local_now())
-                st.session_state.pop('plan_preview', None)
-                flash_success('Saved study session removed.')
+        with st.expander('Delete saved study sessions'):
+            multi_delete({label: blk['id'] for label, blk in choices.items()}, [item['id']], 'study session',
+                         lambda bid: delete_study_block(bid, now=local_now()), 'block')
     with st.expander('How are recommendations calculated?'):
         st.markdown(dedent('''
         1. Rank unfinished tasks with the explainable priority score.
@@ -950,11 +974,18 @@ def chatbot_page() -> None:
         if cols[index % 3].button(text, key=f'quick_{text}', width='stretch'):
             st.session_state['chat_queued_question'] = text
             st.rerun()
-    for item in st.session_state['chat_messages']:
-        with st.chat_message(item['role']):
-            st.markdown(item['content'])
-            if item.get('meta'):
-                st.caption(item['meta'])
+    # Version 1.4: the conversation scrolls inside its own box and the input sits under it. A chat input pinned to
+    # the bottom of the page made Streamlit keep the whole page "stuck to the bottom", which could pull the page
+    # back down (twitching) while a student scrolled up to the top.
+    if st.session_state['chat_messages']:
+        with st.container(height=480, border=True, key='chat_history'):
+            for item in st.session_state['chat_messages']:
+                with st.chat_message(item['role']):
+                    st.markdown(item['content'])
+                    if item.get('meta'):
+                        st.caption(item['meta'])
+    else:
+        st.caption('Your conversation will appear here. Ask a question below or press one of the examples.')
     pending = st.session_state.get('chat_pending_action')
     if pending and pending['action'] == 'save_blocks':
         # Version 1.4: a plan suggestion can be saved straight from the chat. Typing a new question skips it.
@@ -1009,9 +1040,10 @@ def chatbot_page() -> None:
         st.session_state['chat_messages'] = []
         st.session_state.pop('chat_pending_action', None)
         st.rerun()
-    typed = st.chat_input('Ask StudyFlow… e.g. “I have an exam next Monday” or “Move task #2 to Friday 5pm”',
-                          max_chars=1000,
-                          disabled=bool(pending) and pending['action'] != 'save_blocks')
+    with st.container(key='chat_input_box'):   # inside a container, so the input is not pinned to the page bottom
+        typed = st.chat_input('Ask StudyFlow… e.g. “I have an exam next Monday” or “Move task #2 to Friday 5pm”',
+                              max_chars=1000,
+                              disabled=bool(pending) and pending['action'] != 'save_blocks')
     question = typed or st.session_state.pop('chat_queued_question', None)
     if question:
         if pending and pending['action'] == 'save_blocks':
@@ -1202,11 +1234,9 @@ def fixed_schedule() -> None:
                     st.error(str(exc))
                 else:
                     flash_success('Fixed event updated.')
-        with st.expander('Remove fixed event'):
-            agree = st.checkbox('Confirm removal', key='confirm_event_delete')
-            if st.button('Delete event', disabled=not agree):
-                delete_event(event['id'])
-                flash_success('Fixed event deleted.')
+        with st.expander('Delete fixed events'):
+            multi_delete({label: e['id'] for label, e in choices.items()}, [event['id']], 'fixed event',
+                         delete_event, 'event')
 
 
 # ------------------------------------------------------------------------- preferences
@@ -1364,11 +1394,12 @@ def _hours(minutes: int) -> str:
 
 def technical_overview() -> None:
     st.title('🛠️ Technical')
-    st.caption('How StudyFlow ranks your tasks, and tools used to test and evaluate the system. Most students '
-               'do not need this section day to day.')
+    st.caption('How StudyFlow ranks your tasks, your productivity figures, and tools used to test and evaluate '
+               'the system. Most students do not need this section day to day.')
     ranked = [t for t in rank_tasks(list_tasks(), now=local_now()) if t['status'] != 'Completed']
     levels = {level: sum(t['priority_level'] == level for t in ranked) for level in ('High', 'Medium', 'Low')}
-    cols = st.columns(2)
+    insights = productivity_insights(now=local_now(), days=7)
+    cols = st.columns(3)
     feature_card(cols[0], '🧠 Priority Recommendations', 'The ranked list of your open tasks with a breakdown of '
                  'why each task scores as it does.',
                  [f"**{levels['High']}** high · **{levels['Medium']}** medium · **{levels['Low']}** low priority",
@@ -1376,7 +1407,13 @@ def technical_overview() -> None:
                   else 'No open tasks to rank',
                   'Score = deadline urgency, importance, nearby deadlines, difficulty'],
                  'Open Priority Recommendations →')
-    feature_card(cols[1], '🔬 Evaluation Centre', 'Checks used for the project evaluation. Nothing here changes '
+    feature_card(cols[1], '📈 Productivity Insights', 'Figures from your own records: completion, on-time work, '
+                 'plan coverage and how you respond to reminders.',
+                 [f"Completion rate: **{pct_text(insights['tasks']['completion_rate_pct'])}**",
+                  f"On-time completion: **{pct_text(insights['tasks']['on_time_completion_rate_pct'])}**",
+                  f"Plan coverage (7 days): **{pct_text(insights['planning']['plan_coverage_pct'])}**"],
+                 'Open Productivity Insights →')
+    feature_card(cols[2], '🔬 Evaluation Centre', 'Checks used for the project evaluation. Nothing here changes '
                  'your data.',
                  ['Read-only data integrity audit', 'AI scenario evaluation on a temporary database',
                   'System Usability Scale (SUS) calculator'], 'Open Evaluation Centre →')
@@ -1422,8 +1459,7 @@ PAGES = {
     '🧠 Priority Recommendations': priority_recommendations,
     '🔬 Evaluation Centre': evaluation_centre,
 }
-SECTIONS = (HOME, TIMETABLE, '💬 AI Chatbot', '🔔 Reminder Centre', '📈 Productivity Insights',
-            '⚙️ Preferences & Privacy', TECHNICAL)
+SECTIONS = (HOME, TIMETABLE, '💬 AI Chatbot', '🔔 Reminder Centre', '⚙️ Preferences & Privacy', TECHNICAL)
 
 
 def passcode_gate() -> bool:

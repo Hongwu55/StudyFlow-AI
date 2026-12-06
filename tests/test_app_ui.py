@@ -54,7 +54,7 @@ def chat_texts(app: AppTest) -> list[str]:
 def test_every_page_renders_with_demo_data(ui_db):
     seed(path=ui_db)
     app = start()
-    assert len(app.sidebar.radio[0].options) == 7      # version 1.4: seven menu sections
+    assert len(app.sidebar.radio[0].options) == 6      # version 1.4: six menu sections
     for page in ALL_PAGES:                               # all eleven pages
         open_page(app, page)
         assert not app.exception, (page, [e.value for e in app.exception])

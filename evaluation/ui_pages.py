@@ -9,11 +9,11 @@ TIMETABLE = '🗂️ Manage Timetable'
 TECHNICAL = '🛠️ Technical'
 SECTION_PAGES = {
     TIMETABLE: ('✅ Task Management', '📅 Fixed Schedule', '📆 Schedule Recommendations', '🗓️ Weekly Calendar'),
-    TECHNICAL: ('🧠 Priority Recommendations', '🔬 Evaluation Centre'),
+    TECHNICAL: ('🧠 Priority Recommendations', '📈 Productivity Insights', '🔬 Evaluation Centre'),
 }
 VIEW_KEYS = {TIMETABLE: 'timetable_view', TECHNICAL: 'technical_view'}
 ALL_PAGES = ('🏠 Home', *SECTION_PAGES[TIMETABLE], '💬 AI Chatbot', '🔔 Reminder Centre',
-             '📈 Productivity Insights', '⚙️ Preferences & Privacy', *SECTION_PAGES[TECHNICAL])
+             '⚙️ Preferences & Privacy', *SECTION_PAGES[TECHNICAL])
 
 
 def section_of(page: str) -> str:

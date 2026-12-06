@@ -1,8 +1,8 @@
 # Evidence index
 
-Generated 2026-12-06T19:55:57 with `python -m evaluation.run_all`.
+Generated 2026-12-06T20:16:29 with `python -m evaluation.run_all`.
 
-* Automated tests: 378/378 passed (54.0 s) — `pytest_report.xml`, `pytest_output.txt`
+* Automated tests: 381/381 passed (39.0 s) — `pytest_report.xml`, `pytest_output.txt`
 * AI features — `ai_feature_evaluation.md/.json` (first run before fixes in `run1_before_fixes/`)
 * Functional tests — `functional_tests.md/.csv`
 * Integration tests — `integration_tests.md/.csv`

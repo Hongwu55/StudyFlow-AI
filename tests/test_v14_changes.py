@@ -246,11 +246,11 @@ def ui(tmp_path, monkeypatch):
     return db, start
 
 
-def test_menu_has_seven_sections_with_technical_last(ui):
+def test_menu_has_six_sections_with_technical_last(ui):
     _, start = ui
     options = list(start().sidebar.radio[0].options)
     assert options == ['🏠 Home', '🗂️ Manage Timetable', '💬 AI Chatbot', '🔔 Reminder Centre',
-                       '📈 Productivity Insights', '⚙️ Preferences & Privacy', '🛠️ Technical']
+                       '⚙️ Preferences & Privacy', '🛠️ Technical']
 
 
 def test_manage_timetable_overview_opens_each_feature_and_home_button_returns(ui):
@@ -275,7 +275,7 @@ def test_technical_section_holds_priority_and_evaluation(ui):
     app = start()
     app.sidebar.radio[0].set_value('🛠️ Technical').run()
     labels = [b.label for b in app.button]
-    assert 'Open Priority Recommendations →' in labels and 'Open Evaluation Centre →' in labels
+    assert {'Open Priority Recommendations →', 'Open Productivity Insights →', 'Open Evaluation Centre →'} <= set(labels)
     next(b for b in app.button if b.label == 'Open Evaluation Centre →').click().run()
     assert not app.exception and 'Evaluation' in app.title[0].value
 
@@ -313,3 +313,48 @@ def test_weekday_repeat_creates_both_days(ui):
     from src.event_service import list_events
     days = sorted(e['start_at'][:10] for e in list_events(path=db))
     assert len(days) == 4 and [datetime.fromisoformat(d).weekday() for d in days] == [0, 2, 0, 2]
+
+
+def test_several_fixed_events_can_be_deleted_at_once(ui):
+    db, start = ui
+    base = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    for i in range(3):
+        create_event(title=f'Lecture {i}', event_type='Class', start_at=base + timedelta(days=i),
+                     end_at=base + timedelta(days=i, hours=1), path=db)
+    app = start()
+    open_page(app, '📅 Fixed Schedule')
+    view = next(r for r in app.radio if r.key == 'event_view')
+    view.set_value(view.options[1]).run()
+    next(b for b in app.button if b.label == 'Select all shown').click().run()
+    next(c for c in app.checkbox if c.label == 'I understand deletion is permanent').check().run()
+    next(b for b in app.button if b.label == 'Delete 3 fixed event(s)').click().run()
+    from src.event_service import list_events
+    assert not app.exception and not list_events(path=db)
+
+
+def test_several_study_sessions_can_be_deleted_at_once(ui):
+    db, start = ui
+    tid = create_task(title='Essay', description='', category='Assignment',
+                      deadline=datetime.now().replace(second=0, microsecond=0) + timedelta(days=5),
+                      estimated_minutes=180, importance=3, difficulty=3, path=db)
+    day = datetime.now().replace(hour=10, minute=0, second=0, microsecond=0) + timedelta(days=2)
+    with db_connection(db) as conn:
+        for h in (0, 2):
+            conn.execute('INSERT INTO study_blocks(task_id,start_at,end_at,created_at) VALUES (?,?,?,?)',
+                         (tid, (day + timedelta(hours=h)).isoformat(timespec='minutes'),
+                          (day + timedelta(hours=h + 1)).isoformat(timespec='minutes'), '2026-12-01T00:00:00Z'))
+    app = start()
+    open_page(app, '📆 Schedule Recommendations')
+    next(b for b in app.button if b.label == 'Select all shown').click().run()
+    next(c for c in app.checkbox if c.label == 'I understand deletion is permanent').check().run()
+    next(b for b in app.button if b.label == 'Delete 2 study session(s)').click().run()
+    assert not app.exception and not list_study_blocks(path=db)
+    assert any('2 study session(s) deleted' in s.value for s in app.success)
+
+
+def test_chat_answers_appear_in_the_chat_box(ui):
+    _, start = ui
+    app = start()
+    open_page(app, '💬 AI Chatbot')
+    app.chat_input[0].set_value('What is due this week?').run()
+    assert not app.exception and app.chat_message        # the answer is shown in the chat box
