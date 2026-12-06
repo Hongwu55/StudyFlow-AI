@@ -169,6 +169,12 @@ def init_db(path: str | Path | None = None) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_activity_type ON activity_log(event_type,occurred_at);
         ''')
+        # Added after the requirement survey (December 2026): optional reminders one week and three days
+        # before every deadline. Older databases gain the column with the feature switched off.
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(reminder_settings)')}
+        if 'early_deadline_reminders' not in columns:
+            conn.execute('ALTER TABLE reminder_settings ADD COLUMN early_deadline_reminders INTEGER NOT NULL '
+                         'DEFAULT 0 CHECK(early_deadline_reminders IN (0,1))')
 
 
 def utc_stamp(at: datetime | None = None) -> str:

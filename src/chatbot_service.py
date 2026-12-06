@@ -28,7 +28,7 @@ from src.event_service import list_events
 from src.preference_service import get_preferences
 from src.priority_service import rank_tasks
 from src.reminder_service import list_reminders
-from src.scheduling_service import free_study_minutes, generate_schedule, list_study_blocks
+from src.scheduling_service import DEFAULT_BLOCK_MINUTES, free_study_minutes, generate_schedule, list_study_blocks
 from src.storage import record_activity
 from src.task_service import create_task, get_task, list_tasks, set_task_status, validate_task
 
@@ -95,7 +95,7 @@ def schedule_preview(*, now: datetime, path: str | Path | None = None,
     plan = generate_schedule(tasks=list_tasks(path=path), events=list_events(path=path),
                              preferences=get_preferences(path=path),
                              existing_blocks=list_study_blocks(path=path),
-                             now=now, days=7, max_block_minutes=90, strategy='auto')
+                             now=now, days=7, max_block_minutes=DEFAULT_BLOCK_MINUTES, strategy='auto')
     return {
         'saved': False,
         'strategy': plan['strategy_label'],
@@ -486,6 +486,12 @@ def _confirmation_text(proposal: Mapping) -> str:
 
 # ---------------------------------------------------------------- offline NLU intents
 INTENT_RULES: tuple[tuple[str, re.Pattern], ...] = tuple((name, re.compile(rx, re.IGNORECASE)) for name, rx in (
+    # added after the user evaluation (December 2026): "Is it possible to complete the task within the
+    # allocated time?" -- can the remaining work still be planned before the deadline?
+    ('feasibility', r'\b(possible|able|realistic|feasible|manage)\b.*\b(complete|finish|done|make it|meet)\b'
+                    r'|\b(can|could|will) i (still )?(finish|complete|make it|meet)\b'
+                    r'|\b(within|in) the (allocated|available|given|remaining|planned) time\b'
+                    r'|\benough time (to|for)\b'),
     ('schedule_suggestion', r'\b(suggest|recommend|plan|generate|make|create|build|propose|give me)\b.*'
                             r'\b(schedule|study plan|plan|timetable|study time|study blocks?|study sessions?)\b'
                             r'|\bwhen should i study\b|\bplan my (day|week|study|studies)\b'
@@ -495,8 +501,11 @@ INTENT_RULES: tuple[tuple[str, re.Pattern], ...] = tuple((name, re.compile(rx, r
     ('today_plan', r'\b(today|tonight)\b.*\b(do|plan|focus|study|work|agenda)\b'
                    r'|\b(plan|agenda|schedule|happening|going on)\b.*\b(today|tonight)\b'
                    r'|\bwhat should i (do|work on|study|focus on)\b.*\b(now|next|today|tonight)\b'
-                   r'|\b(my )?agenda\b'),
-    ('priority', r'\b(priorit\w*|first|most important|urgent|work on|focus on|start with)\b'),
+                   r'|\b(my )?agenda\b'
+                   r'|\b(today|tonight)(\'?s)?\b.*\bactivit\w*|\bactivit\w*\b.*\b(today|tonight)\b'
+                   r'|\bshow me today\b|\bwhat(\'s| is) (on|happening) (for )?(today|tonight)\b'),
+    ('priority', r'\b(priorit\w*|first|most important|urgent|work on|focus on|start with)\b'
+                 r'|\b(more|less) important\b|\bimportant than\b|\bexplain why\b|\brank(s|ed|ing)?\b'),
     ('reminders', r'\b(reminders?|notifications?|alerts?)\b'),
     ('preferences', r'\b(study hours|preferences?|preferred (study )?(hours|time)|break (duration|length|time)|study window)\b'
                     r'|\bbreaks?\b(?!\s+(it\s+)?down)'),
@@ -518,12 +527,12 @@ def _tokens(text: str) -> set[str]:
     return {w for w in re.findall(r'[a-z0-9]+', text.lower()) if w not in _GENERIC and len(w) > 1}
 
 
-def match_task(question: str, tasks: Sequence[Mapping]) -> Mapping | None:
+def match_task(question: str, tasks: Sequence[Mapping], *, require_cue: bool = True) -> Mapping | None:
     """Find the task a question refers to: '#id' or strong title-word overlap."""
     if m := _TASK_REF.search(question):
         tid = int(m.group(1))
         return next((t for t in tasks if int(t['id']) == tid), None)
-    if not _LOOKUP_CUE.search(question):
+    if require_cue and not _LOOKUP_CUE.search(question):
         return None
     q = _tokens(question)
     best, best_score = None, 0.0
@@ -548,6 +557,59 @@ def classify_intent(question: str, tasks: Sequence[Mapping] = ()) -> str:
     if _DEADLINE_RULE.search(text):
         return 'deadlines'
     return 'fallback'
+
+
+SCORE_EXPLANATION = ('*How the score works (out of 100):* a close deadline counts most (up to 55 points), then '
+                     'your importance rating (up to 25), other deadlines due around the same time (up to 12) '
+                     'and difficulty (up to 8); very long tasks lose a little. High is 55 or more, Medium 30 '
+                     'or more. The Priority Recommendations page shows each part for any task.')
+_EXPLICIT_DATE = re.compile(rf'\b(tomorrow|tmrw?|day after tomorrow|{_MONTH_ALT}|{_WEEKDAY_ALT})\b'
+                            r'|\b\d{1,2}/\d{1,2}(/\d{2,4})?\b|\b\d{4}-\d{1,2}-\d{1,2}\b', re.IGNORECASE)
+_UNSPECIFIED_DATE = re.compile(r'\b(a|any|specific|certain|particular|given|chosen) (date|day)\b', re.IGNORECASE)
+
+
+def _feasibility_answer(prompt: str, tasks: Sequence[Mapping], snapshot: Mapping, now: datetime) -> str:
+    """Can the remaining study time still be planned before the deadline(s)? Uses the 7-day plan preview."""
+    if not tasks:
+        return 'No unfinished tasks are available, so there is nothing left to fit in.'
+    preview = snapshot.get('suggested_schedule_preview')
+    if not preview:
+        return ('Open **Schedule Recommendations** to check whether your tasks fit in your free study time '
+                'before their deadlines.')
+    horizon = now + timedelta(days=7)
+    missing = {u['title']: u for u in preview['unscheduled']}
+    named = match_task(prompt, tasks, require_cue=False)
+    if named is not None:
+        head = f"**#{named['id']} {named['title']}** (due {_iso_clock(named['deadline'])}, estimated " \
+               f"{_minutes_text(named['estimated_minutes'])})"
+        gap = missing.get(named['title'][:150])
+        if gap is None:
+            return (f"{head}: **yes**. All of its remaining study time fits in your free study hours before the "
+                    f"deadline, around your fixed events and saved sessions. Ask \"suggest a study plan\" to see "
+                    f"the blocks.")
+        if _iso_date(named['deadline']) < now:
+            return f"{head}: **no**, the deadline has already passed. Consider asking for an extension."
+        if _iso_date(named['deadline']) > horizon:
+            return (f"{head}: {_minutes_text(gap['remaining_minutes'])} does not fit in the next 7 days, but the "
+                    f"deadline is later, so the rest can be planned next week.")
+        return (f"{head}: **not fully**. {_minutes_text(gap['remaining_minutes'])} cannot be planned before the "
+                f"deadline within your study hours. Extend your study hours, move other work, or shorten the "
+                f"estimate.")
+    overdue = [t for t in tasks if _iso_date(t['deadline']) < now]
+    overdue_titles = {t['title'][:150] for t in overdue}
+    short = [u for u in preview['unscheduled'] if u['title'] not in overdue_titles]
+    note = ''
+    if overdue:
+        note = ('\n\nAlready overdue, so it cannot be planned before its deadline: '
+                + ', '.join(f"#{t['id']} {t['title']}" for t in overdue) + '.')
+    if not short:
+        return (f"**Yes.** All {len(tasks) - len(overdue)} open task(s) with a future deadline fit in your free "
+                f"study hours before their deadlines, around your fixed events and saved sessions." + note)
+    lines = [f"{u['title']}: {_minutes_text(u['remaining_minutes'])} not planned in the next 7 days"
+             for u in short]
+    return ('**Not everything fits in the next 7 days:**\n' + _few(lines)
+            + '\n\nIf a task is due later, the rest can be planned next week; otherwise extend your study '
+              'hours, move other work or shorten the estimate.' + note)
 
 
 def _reason_text(reason: str | None) -> str:
@@ -575,16 +637,31 @@ def offline_answer(question: str, snapshot: Mapping) -> str:
 
     if intent == 'help':
         return ('**Offline assistant (not an LLM):** Ask about upcoming deadlines, priorities, '
-                'today\'s plan, free study time, a schedule suggestion, saved study sessions, reminders, '
-                'study preferences or a specific task. You can also say “Add task Lab report due Friday 5pm” '
+                'what is due on a date, today\'s plan, free study time, whether a task still fits before '
+                'its deadline, a schedule suggestion, saved study sessions, reminders, study preferences or '
+                'a specific task, or ask why one task ranks above another. You can also say “Add task Lab report due Friday 5pm” '
                 'or “Mark task #1 complete” (both ask for confirmation). For open-ended help, configure an '
                 'LLM API key and opt in.')
     if intent == 'priority':
         if not tasks:
             return 'No unfinished tasks are available for priority recommendations.'
-        return '**Current priorities (explainable priority scoring):**\n' + _few([
+        named = match_task(prompt, tasks, require_cue=False)
+        if named is not None:
+            rank = next(i for i, t in enumerate(tasks, 1) if t['id'] == named['id'])
+            text = (f"**#{named['id']} {named['title']} is ranked {rank} of {len(tasks)}** "
+                    f"({named['priority_level']}, {named['priority_score']:.1f}/100, due "
+                    f"{_iso_clock(named['deadline'])}). Reason: {named['priority_reason']}")
+            if rank > 1:
+                top = tasks[0]
+                text += (f"\n\n#{top['id']} {top['title']} ranks above it ({top['priority_score']:.1f}/100): "
+                         f"{top['priority_reason']}")
+            return text + '\n\n' + SCORE_EXPLANATION
+        return ('**Current priorities (explainable priority scoring):**\n' + _few([
             f"#{t['id']} {t['title']} — {t['priority_level']} {t['priority_score']:.1f}/100; due {_iso_clock(t['deadline'])}"
             for t in tasks[:7]]) + f"\n\nWhy #{tasks[0]['id']} first: {tasks[0]['priority_reason']}"
+            + '\n\n' + SCORE_EXPLANATION)
+    if intent == 'feasibility':
+        return _feasibility_answer(prompt, tasks, snapshot, now)
     if intent == 'schedule_suggestion':
         if not tasks:
             return 'No unfinished tasks need study time, so there is nothing to schedule.'
@@ -617,7 +694,12 @@ def offline_answer(question: str, snapshot: Mapping) -> str:
         sessions = [s for s in snapshot.get('upcoming_study_sessions', [])
                     if _iso_date(s['start_at']).date() == today]
         due_today = [t for t in tasks if _iso_date(t['deadline']).date() == today]
+        events = [e for e in snapshot.get('upcoming_fixed_events', [])
+                  if _iso_date(e['start_at']).date() <= today <= _iso_date(e['end_at']).date()]
         parts = [f"**Today ({today:%A %d %b}):**"]
+        parts.append('Classes and fixed events: ' + ('; '.join(
+            f"{e['title']} {_iso_date(e['start_at']):%I:%M %p}–{_iso_date(e['end_at']):%I:%M %p}"
+            for e in events) if events else 'none.'))
         parts.append('Study sessions: ' + ('; '.join(
             f"{s['task_title']} {_iso_date(s['start_at']):%I:%M %p}–{_iso_date(s['end_at']):%I:%M %p}"
             for s in sessions) if sessions else 'none saved for today.'))
@@ -666,10 +748,23 @@ def offline_answer(question: str, snapshot: Mapping) -> str:
     if intent == 'deadlines':
         if not tasks:
             return 'No unfinished tasks are available.'
+        on_day = parse_due(lower, now) if _EXPLICIT_DATE.search(lower) else None
         if 'overdue' in lower:
             chosen = [t for t in tasks if _iso_date(t['deadline']) < now]
         elif 'today' in lower:
             chosen = [t for t in tasks if _iso_date(t['deadline']).date() == now.date()]
+        elif on_day is not None and 'week' not in lower:
+            chosen = [t for t in tasks if _iso_date(t['deadline']).date() == on_day.date()]
+            if not chosen:
+                return f"Nothing unfinished is due on {on_day:%A %d %B %Y}."
+            chosen.sort(key=lambda t: (t['deadline'], t['id']))
+            return f"**Due on {on_day:%A %d %B %Y}:**\n" + _few([
+                f"#{t['id']} {t['title']} — {_iso_date(t['deadline']):%I:%M %p}" for t in chosen])
+        elif _UNSPECIFIED_DATE.search(lower):
+            chosen = sorted(tasks, key=lambda t: (t['deadline'], t['id']))
+            return ('Tell me the date, for example "What is due on 10 December?" or "What is due tomorrow?". '
+                    'Your unfinished tasks by due date:\n' + _few([
+                        f"#{t['id']} {t['title']} — due {_iso_clock(t['deadline'])}" for t in chosen]))
         elif 'week' in lower:
             chosen = [t for t in tasks if now <= _iso_date(t['deadline']) <= now + timedelta(days=7)]
         else:
@@ -788,7 +883,7 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
         result = {'mode': 'clarify', 'intent': 'create_task', 'text': proposal['message'], 'proposal': None}
     else:
         live = bool(consent and ((api_key or '').strip() or is_local_endpoint(base_url)))
-        wants_plan = classify_intent(question) == 'schedule_suggestion'
+        wants_plan = classify_intent(question) in ('schedule_suggestion', 'feasibility')
         snapshot = student_snapshot(now=now, path=path, include_schedule_preview=live or wants_plan)
         intent = classify_intent(question, snapshot['tasks'])
         if live:

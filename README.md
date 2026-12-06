@@ -1,6 +1,6 @@
 # StudyFlow AI — AI-Powered Student Productivity and Schedule Management System
 
-Capstone Project 2 — final prototype (version 1.0).
+Capstone Project 2 — final prototype (version 1.2; see `docs/CHANGELOG.md`).
 A single-user, local web application (Streamlit + SQLite) that helps university students
 manage academic tasks and study time with four intelligent features. For the user evaluation it can also run as a
 public test website where every visitor gets private, temporary data ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
@@ -9,7 +9,7 @@ public test website where every visitor gets private, temporary data ([docs/DEPL
 |---|---|---|
 | FR1 | Task management | Create, edit, complete, delete, search and monitor tasks (title, description, deadline, duration, category, importance, difficulty, status). |
 | FR2 | Intelligent task prioritisation | Explainable weighted score: urgency 0.55, importance 0.25, nearby-deadline workload 0.12, difficulty 0.08, duration −0.02 → High / Medium / Low with a reason and a factor chart. |
-| FR3 | Adaptive reminders | In-app deadline and study-session reminders. Lead times depend on priority (High 24 h/3 h/30 min, Medium 3 h/30 min, Low 30 min), adapt to snoozes/dismissals, respect quiet hours. |
+| FR3 | Adaptive reminders | In-app deadline and study-session reminders. Lead times depend on priority (High 24 h/3 h/30 min, Medium 3 h/30 min, Low 30 min), optionally also 1 week and 3 days before, adapt to snoozes/dismissals, respect quiet hours. |
 | FR4 | Personalised schedule suggestions | Constraint-based planner (study hours, breaks, classes, saved sessions, deadlines). Strategies: priority-first, earliest-deadline-first and **auto** (keeps whichever fits more work). Students review/edit before saving. |
 | FR5 | AI chatbot | Natural-language questions and commands grounded on the student's data: priorities, deadlines, free time, today's plan, schedule suggestions, task look-up, **"Add task … due Friday 5pm"** and **"Mark task #3 complete"** (always confirmed first). Optional live LLM (any OpenAI-compatible API, including local models) with consent and redaction. |
 | FR6 | Calendar / daily view | Weekly calendar chart of classes, study sessions and deadlines plus a daily agenda. |
@@ -66,7 +66,7 @@ Changes are never applied directly: the chatbot shows a proposal and the student
 ## 3. Tests and evidence
 
 ```powershell
-python -m pytest -q                       # 293 automated tests (unit, integration, UI via Streamlit AppTest)
+python -m pytest -q                       # 313 automated tests (unit, integration, UI via Streamlit AppTest)
 python -m evaluation.run_all              # regenerates all Chapter 4 evidence in docs/evidence/ (about 3–4 min)
 python -m evaluation.ai_scenarios         # AI feature evaluation only
 python -m evaluation.verification         # functional / integration / non-functional test tables only

@@ -33,6 +33,10 @@ STRATEGY_LABELS = {
 }
 
 
+# Default longest continuous study block offered in the interface and by the chatbot. Lowered from 90 to
+# 60 minutes after the requirement survey (December 2026), where 77% preferred sessions of 45-60 minutes.
+DEFAULT_BLOCK_MINUTES = 60
+
 def _dt(value) -> datetime:
     if isinstance(value, datetime):
         result = value

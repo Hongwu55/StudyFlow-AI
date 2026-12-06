@@ -182,6 +182,27 @@ def delete_task(task_id: int, *, now: datetime | None = None,
         log_activity(conn, 'task_deleted', task_id=task_id, occurred_at=now)
 
 
+def delete_tasks(task_ids: list[int] | tuple[int, ...], *, now: datetime | None = None,
+                 path: str | Path | None = None) -> int:
+    """Delete several tasks in one transaction (all or nothing). Returns the number deleted.
+
+    Added after the user evaluation (December 2026), where a participant asked to delete several tasks at once.
+    """
+    now = checked_local(now)
+    ids = list(dict.fromkeys(task_ids))
+    if not ids or not all(type(i) is int for i in ids):
+        raise ValueError('Choose at least one task to delete.')
+    with db_connection(path) as conn:
+        marks = ','.join('?' * len(ids))
+        found = {r[0] for r in conn.execute(f'SELECT id FROM tasks WHERE id IN ({marks})', ids)}
+        if missing := [i for i in ids if i not in found]:
+            raise LookupError(f'Task(s) do not exist: {", ".join(map(str, missing))}.')
+        conn.execute(f'DELETE FROM tasks WHERE id IN ({marks})', ids)
+        for task_id in ids:
+            log_activity(conn, 'task_deleted', task_id=task_id, occurred_at=now)
+    return len(ids)
+
+
 def calculate_metrics(tasks: list[dict], *, now: datetime) -> dict[str, int]:
     if now.tzinfo is not None:
         raise ValueError('now must be local naive datetime.')

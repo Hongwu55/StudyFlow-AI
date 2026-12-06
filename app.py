@@ -32,12 +32,12 @@ from src.priority_service import HIGH_THRESHOLD, MEDIUM_THRESHOLD, WEIGHTS, rank
 from src.reminder_service import (SNOOZE_OPTIONS, due_reminders, get_reminder_settings,
                                   is_quiet_hour, list_reminders, respond_to_reminder,
                                   set_reminder_settings, sync_reminders)
-from src.scheduling_service import (delete_study_block, generate_schedule, list_study_blocks,
-                                    reschedule_study_block, save_study_blocks)
+from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, delete_study_block, generate_schedule,
+                                    list_study_blocks, reschedule_study_block, save_study_blocks)
 from src import public_mode
 from src.security import attempt_unlock, configured_passcode, lockout_remaining
 from src.storage import TIME_ZONE, init_db, local_now, record_activity, set_database_resolver
-from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_task, delete_task,
+from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_task, delete_tasks,
                               get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
@@ -54,6 +54,16 @@ def join_datetime(day: date, clock: time) -> datetime:
 def flash_success(message: str) -> None:
     st.session_state['flash_message'] = message
     st.rerun()
+
+
+def view_switch(key: str, labels: tuple[str, ...]) -> int:
+    """Keyed, horizontal page switch used instead of st.tabs.
+
+    st.tabs returns to the first tab whenever the page reruns (for example after deleting a task), which a
+    participant in the user evaluation reported as confusing. A keyed radio keeps the chosen view.
+    """
+    choice = st.radio('View', labels, horizontal=True, key=key, label_visibility='collapsed')
+    return labels.index(choice)
 
 
 def render_flash() -> None:
@@ -164,8 +174,7 @@ def dashboard() -> None:
 def task_management() -> None:
     st.title('✅ Task management')
     st.caption('Create, edit, complete and delete assignments, exams, projects and study tasks (FR1).')
-    tab_add, tab_manage = st.tabs(['➕ Add task', '📋 View and manage tasks'])
-    with tab_add:
+    if view_switch('task_view', ('➕ Add task', '📋 View and manage tasks')) == 0:
         with st.form('new_task', clear_on_submit=True):
             title = st.text_input('Task title *', placeholder='e.g. Software Engineering assignment')
             description = st.text_area('Description (stays on this computer)', height=85)
@@ -189,7 +198,7 @@ def task_management() -> None:
                     st.error(str(exc))
                 else:
                     flash_success('Task saved.')
-    with tab_manage:
+    else:
         tasks = list_tasks()
         c1, c2 = st.columns([2, 1])
         search = c1.text_input('Search tasks', placeholder='Search by title or description')
@@ -233,11 +242,18 @@ def task_management() -> None:
         if task['status'] != 'Completed' and st.button('✓ Mark completed', key=f'done_{selected_id}'):
             set_task_status(selected_id, 'Completed', now=local_now())
             flash_success('Task marked as completed. Future study sessions for it were released.')
-        with st.expander('Delete selected task'):
-            confirmed = st.checkbox('I understand deletion is permanent', key=f'confirm_{selected_id}')
-            if st.button('Delete task', disabled=not confirmed, key=f'del_{selected_id}'):
-                delete_task(selected_id, now=local_now())
-                flash_success('Task deleted.')
+        with st.expander('Delete tasks'):
+            round_no = st.session_state.get('delete_round', 0)   # new widget keys after each deletion
+            labels = {f"#{t['id']} · {t['title']}": t['id'] for t in tasks}
+            picked = st.multiselect('Tasks to delete (choose one or more)', list(labels),
+                                    default=[k for k, v in labels.items() if v == selected_id],
+                                    key=f'delete_pick_{round_no}')
+            confirmed = st.checkbox('I understand deletion is permanent', key=f'delete_confirm_{round_no}')
+            if st.button(f'Delete {len(picked)} task(s)', disabled=not (confirmed and picked),
+                         key=f'delete_tasks_{round_no}'):
+                count = delete_tasks([labels[k] for k in picked], now=local_now())
+                st.session_state['delete_round'] = round_no + 1
+                flash_success(f'{count} task(s) deleted.')
 
 
 # --------------------------------------------------------------------- prioritisation
@@ -310,7 +326,7 @@ def schedule_recommendations() -> None:
     with st.form('generate_study_plan'):
         c1, c2, c3 = st.columns(3)
         days = c1.slider('Planning horizon (days)', 1, 14, 7)
-        block_max = c2.slider('Maximum continuous block (minutes)', 15, 240, 90, step=15)
+        block_max = c2.slider('Maximum continuous block (minutes)', 15, 240, DEFAULT_BLOCK_MINUTES, step=15)
         strategy_label = c3.selectbox('Planning strategy', ['Auto (recommended)', 'Priority-first',
                                                             'Earliest-deadline-first'])
         if st.form_submit_button('Generate suggested schedule', type='primary'):
@@ -574,7 +590,8 @@ def reminder_centre() -> None:
 
 # ---------------------------------------------------------------------------- chatbot
 QUICK_QUESTIONS = ('What should I prioritise first?', 'Suggest a study plan for this week',
-                   'What is due this week?', 'How much free time do I have?', "What's my plan for today?")
+                   'What is due this week?', 'How much free time do I have?', "What's my plan for today?",
+                   'Can I finish all my tasks in time?')
 
 
 def chatbot_page() -> None:
@@ -773,8 +790,7 @@ def evaluation_centre() -> None:
 def fixed_schedule() -> None:
     st.title('📅 Fixed schedule and commitments')
     st.caption('Classes, exams and other unavailable times. The scheduler never plans study over them.')
-    tab_add, tab_manage = st.tabs(['➕ Add fixed event', '📆 View and manage'])
-    with tab_add:
+    if view_switch('event_view', ('➕ Add fixed event', '📆 View and manage')) == 0:
         with st.form('event_form', clear_on_submit=True):
             title = st.text_input('Event title *', placeholder='e.g. Software Engineering lecture')
             kind = st.selectbox('Event type', EVENT_TYPES)
@@ -800,7 +816,7 @@ def fixed_schedule() -> None:
                     flash_success(f'{created} fixed event(s) saved.')
                 elif created:
                     st.success(f'{created} fixed event(s) saved.')
-    with tab_manage:
+    else:
         events = list_events()
         if not events:
             st.info('No fixed events have been saved.')
@@ -844,10 +860,14 @@ def preferences_page() -> None:
         quiet_to = c2.time_input('Quiet hours end (MYT)', value=time.fromisoformat(cfg['quiet_end']))
         lead = c3.selectbox('Study-session reminder lead (min)', SNOOZE_OPTIONS,
                             index=SNOOZE_OPTIONS.index(int(cfg['study_lead_minutes'])))
+        early = st.checkbox('Also remind me one week and three days before every deadline',
+                            value=bool(cfg.get('early_deadline_reminders', 0)),
+                            help='Most students in the requirement survey wanted an early reminder one week '
+                                 'before a deadline.')
         if st.form_submit_button('Save reminder preferences', type='primary'):
             try:
                 set_reminder_settings(enabled=enabled, quiet_start=quiet_from, quiet_end=quiet_to,
-                                      study_lead_minutes=int(lead))
+                                      study_lead_minutes=int(lead), early_deadline_reminders=bool(early))
             except DATA_ERRORS as exc:
                 st.error(str(exc))
             else:

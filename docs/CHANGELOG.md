@@ -10,6 +10,7 @@
 | Stage 6 | Evaluation centre: read-only integrity audit, SUS calculator, survey analysis, end-to-end demo. |
 | **1.0 (CP2 final)** | See below. |
 | **1.1 (public test, December 2026)** | Public test mode for the remote user evaluation: a private, temporary database per visitor (random code in the page address), demo data pre-loaded, 24-hour clean-up, live LLM mode off, test tasks T1–T8 and a questionnaire link in the sidebar (`src/public_mode.py`, [DEPLOYMENT.md](DEPLOYMENT.md)). Google Forms script and CSV importer for the user evaluation and the requirement survey ([GOOGLE_FORMS.md](GOOGLE_FORMS.md)). 292 automated tests. |
+| **1.2 (after the user evaluation, 6 December 2026)** | Changes from the user evaluation and the requirement survey: the task and fixed-event pages keep the chosen view after a change (Streamlit tabs jumped back to "Add task" after a deletion); several tasks can be deleted at once (`delete_tasks`, all or nothing); the chatbot answers the participants' example questions (new `feasibility` intent: "Can I finish ... in time?"; "What is due on 10 December?"; "Show me today activity" with classes; "Why is this task more important?" for a named task) and explains how the priority score is formed; optional deadline reminders one week and three days before (Study Preferences, off by default, column added by migration); default longest study block 60 minutes instead of 90. 20 new tests (`tests/test_feedback_changes.py`); 313 tests pass. |
 
 ## 1.0 — CP2 final version
 **Fixes**

@@ -68,10 +68,10 @@ def iso(value: datetime) -> str:
     return value.isoformat(timespec='minutes')
 
 
-def plan(db, strategy='auto', days=7):
+def plan(db, strategy='auto', days=7, max_block=90):
     return generate_schedule(tasks=list_tasks(path=db), events=list_events(path=db),
                              preferences=get_preferences(path=db), existing_blocks=list_study_blocks(path=db),
-                             now=NOW, days=days, max_block_minutes=90, strategy=strategy)
+                             now=NOW, days=days, max_block_minutes=max_block, strategy=strategy)
 
 
 def rejected(fn) -> bool:
@@ -502,7 +502,8 @@ def it07(db):
     seeded(db)
     snapshot = student_snapshot(now=NOW, path=db, include_schedule_preview=True)
     chat_blocks = snapshot['suggested_schedule_preview']['blocks']
-    direct = plan(db)['blocks'][:len(chat_blocks)]
+    from src.scheduling_service import DEFAULT_BLOCK_MINUTES
+    direct = plan(db, max_block=DEFAULT_BLOCK_MINUTES)['blocks'][:len(chat_blocks)]
     same = [(b['task_id'], b['start_at'], b['end_at']) for b in chat_blocks] == \
            [(b['task_id'], b['start_at'], b['end_at']) for b in direct]
     return f'{len(chat_blocks)} preview blocks identical to scheduler output={same}', same and bool(chat_blocks)

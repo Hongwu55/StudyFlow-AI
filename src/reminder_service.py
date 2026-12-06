@@ -25,6 +25,9 @@ DEADLINE_LEADS = {
     'Medium': (180, 30),
     'Low': (30,),
 }
+# Optional early deadline reminders (one week and three days before), added after the requirement survey
+# (December 2026): 91% of respondents wanted a reminder one week before a deadline.
+EARLY_DEADLINE_LEADS = (10080, 4320)
 
 
 def _dt(value: datetime | str) -> datetime:
@@ -66,9 +69,13 @@ def get_reminder_settings(*, path: str | Path | None = None) -> dict:
 
 def set_reminder_settings(*, enabled: bool, quiet_start: str | time,
                           quiet_end: str | time, study_lead_minutes: int,
+                          early_deadline_reminders: bool | None = None,
                           path: str | Path | None = None) -> None:
+    """Save the reminder settings. ``early_deadline_reminders=None`` keeps the current choice."""
     if type(enabled) is not bool:
         raise ValueError('Reminder enabled must be a boolean.')
+    if early_deadline_reminders is not None and type(early_deadline_reminders) is not bool:
+        raise ValueError('Early deadline reminders must be a boolean.')
     a, b = _clock(quiet_start), _clock(quiet_end)
     if type(study_lead_minutes) is not int or study_lead_minutes not in SNOOZE_OPTIONS:
         raise ValueError('Study alert lead must be 5, 15, 30 or 60 minutes.')
@@ -76,6 +83,9 @@ def set_reminder_settings(*, enabled: bool, quiet_start: str | time,
         conn.execute('''UPDATE reminder_settings SET enabled=?,quiet_start=?,quiet_end=?,
                        study_lead_minutes=? WHERE id=1''',
                      (int(enabled),a.strftime('%H:%M'),b.strftime('%H:%M'),study_lead_minutes))
+        if early_deadline_reminders is not None:
+            conn.execute('UPDATE reminder_settings SET early_deadline_reminders=? WHERE id=1',
+                         (int(early_deadline_reminders),))
 
 
 def _key(kind: str, source_id: int, target: datetime, lead: int | str) -> str:
@@ -83,7 +93,7 @@ def _key(kind: str, source_id: int, target: datetime, lead: int | str) -> str:
     return hashlib.sha256(raw.encode('utf-8')).hexdigest()
 
 
-def _leads(priority: str, responses: Mapping) -> tuple[int, ...]:
+def _leads(priority: str, responses: Mapping, early: bool = False) -> tuple[int, ...]:
     # Two snoozes across this task's historical notifications -> earlier
     # final notice, allowing extra time to act on urgent work.
     leads = list(DEADLINE_LEADS[priority])
@@ -93,6 +103,9 @@ def _leads(priority: str, responses: Mapping) -> tuple[int, ...]:
     # the closest deadline reminder.
     if int(responses.get('dismissals',0)) >= 2 and len(leads) > 1:
         leads = leads[1:]
+    elif early:
+        # Optional early reminders; like other early alerts, they stop after two dismissals.
+        leads += EARLY_DEADLINE_LEADS
     return tuple(sorted(set(leads),reverse=True))
 
 
@@ -148,7 +161,8 @@ def _candidates(tasks: Sequence[Mapping], blocks: Sequence[Mapping],
         target = _dt(task['deadline'])
         if target <= now:
             continue
-        leads = _leads(task['priority_level'],stats.get(int(task['id']),{}))
+        leads = _leads(task['priority_level'],stats.get(int(task['id']),{}),
+                       early=bool(settings.get('early_deadline_reminders',0)))
         future = []
         for lead in leads:
             if target-timedelta(minutes=lead) >= now:
@@ -203,6 +217,9 @@ def sync_reminders(*, now: datetime, path: str | Path | None = None) -> dict:
             if record['kind'] == 'Deadline':
                 invalid = invalid or (task is not None and _dt(task['deadline']) != target)
                 invalid = invalid or (now > target + timedelta(hours=24))
+                # early reminders switched off after they were created
+                invalid = invalid or (int(record['lead_minutes']) in EARLY_DEADLINE_LEADS
+                                      and not settings.get('early_deadline_reminders', 0))
             else:
                 block = valid_blocks.get(record['study_block_id'])
                 invalid = invalid or block is None or (block is not None and

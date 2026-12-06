@@ -1,5 +1,5 @@
 {
-  "generated_at_local": "2026-12-04T13:51:52",
+  "generated_at_local": "2026-12-06T13:49:30",
   "environment": {
     "python": "3.15.1",
     "platform": "Windows-11-10.0.26300-SP0",
@@ -11,16 +11,17 @@
     "pytest": "9.2.0"
   },
   "pytest": {
-    "tests": 293,
+    "tests": 313,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
-    "passed": 293,
-    "seconds": 72.5,
+    "passed": 313,
+    "seconds": 24.4,
     "by_file": {
       "test_app_ui": 8,
       "test_chatbot": 29,
       "test_events_preferences": 6,
+      "test_feedback_changes": 20,
       "test_final_features": 56,
       "test_google_forms": 3,
       "test_priority": 28,
@@ -74,8 +75,8 @@
     },
     "NFT": {
       "Pass": 16,
-      "Fail": 0,
-      "Pending": 1,
+      "Fail": 1,
+      "Pending": 0,
       "total": 17
     }
   },

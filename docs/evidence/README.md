@@ -1,8 +1,8 @@
 # Evidence index
 
-Generated 2026-12-04T13:51:52 with `python -m evaluation.run_all`.
+Generated 2026-12-06T13:49:30 with `python -m evaluation.run_all`.
 
-* Automated tests: 293/293 passed (72.5 s) — `pytest_report.xml`, `pytest_output.txt`
+* Automated tests: 313/313 passed (24.4 s) — `pytest_report.xml`, `pytest_output.txt`
 * AI features — `ai_feature_evaluation.md/.json` (first run before fixes in `run1_before_fixes/`)
 * Functional tests — `functional_tests.md/.csv`
 * Integration tests — `integration_tests.md/.csv`
@@ -20,4 +20,4 @@ Generated 2026-12-04T13:51:52 with `python -m evaluation.run_all`.
 |---|---|---|---|---|
 | FT | 27 | 0 | 0 | 27 |
 | IT | 14 | 0 | 0 | 14 |
-| NFT | 16 | 0 | 1 | 17 |
+| NFT | 16 | 1 | 0 | 17 |

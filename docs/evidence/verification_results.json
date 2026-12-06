@@ -15,8 +15,8 @@
     },
     "NFT": {
       "Pass": 16,
-      "Fail": 0,
-      "Pending": 1,
+      "Fail": 1,
+      "Pending": 0,
       "total": 17
     }
   },
@@ -448,8 +448,8 @@
       "Function": "System Usability Scale with participants",
       "Expected output": "Mean SUS ≥ 68 (above average) and task success rate ≥ 80%",
       "Test procedure": "Participants complete the scripted tasks, then the 10-item SUS questionnaire (docs/USER_EVALUATION_GUIDE.md)",
-      "Actual output": "Pending: no participant responses supplied yet (results are never simulated)",
-      "Status": "Pending"
+      "Actual output": "n=10, mean SUS 60.0, mean task success 88.75%",
+      "Status": "Fail"
     },
     {
       "kind": "NFT",
@@ -458,7 +458,7 @@
       "Function": "Priority calculation time",
       "Expected output": "p95 < 100 ms for 120 tasks",
       "Test procedure": "Rank 120 synthetic tasks 15 times; record p95 latency",
-      "Actual output": "p95 3.874 ms (median 3.64 ms)",
+      "Actual output": "p95 1.28 ms (median 0.759 ms)",
       "Status": "Pass"
     },
     {
@@ -468,7 +468,7 @@
       "Function": "Schedule generation time",
       "Expected output": "p95 < 2,000 ms for 60 tasks and 20 fixed events over 7 days",
       "Test procedure": "Generate a 7-day auto-strategy plan 5 times; record p95 latency",
-      "Actual output": "p95 15.545 ms (median 15.129 ms)",
+      "Actual output": "p95 4.302 ms (median 3.854 ms)",
       "Status": "Pass"
     },
     {
@@ -478,7 +478,7 @@
       "Function": "Database query time",
       "Expected output": "p95 < 50 ms to list 500 tasks",
       "Test procedure": "Insert 500 tasks; time list_tasks() 15 times",
-      "Actual output": "p95 11.044 ms for 500 rows",
+      "Actual output": "p95 3.714 ms for 500 rows",
       "Status": "Pass"
     },
     {
@@ -488,7 +488,7 @@
       "Function": "Chatbot response time (offline mode)",
       "Expected output": "p95 < 500 ms with 60 tasks",
       "Test procedure": "Ask 5 typical questions 3 times each through answer_question()",
-      "Actual output": "p95 per question [28.084, 25.946, 24.788, 62.465, 25.314] ms",
+      "Actual output": "p95 per question [17.195, 7.737, 6.512, 30.824, 16.637] ms",
       "Status": "Pass"
     },
     {
@@ -498,7 +498,7 @@
       "Function": "Page response time in the interface",
       "Expected output": "Median page switch < 1,000 ms (seeded data)",
       "Test procedure": "AppTest: switch to each of the 11 pages twice and time each rerun (first cold start reported separately)",
-      "Actual output": "median 203 ms, max 428 ms; first run in this process 1310 ms",
+      "Actual output": "median 90 ms, max 210 ms; first run in this process 392 ms",
       "Status": "Pass"
     },
     {
@@ -578,7 +578,7 @@
       "Function": "Separation of AI and interface components",
       "Expected output": "No service/AI module imports Streamlit or app.py; the UI calls services only; automated tests exist for every module",
       "Test procedure": "Static import analysis (Python AST) of src/*.py and app.py; count test functions",
-      "Actual output": "service modules importing UI: none; app.py uses 13 service modules; 188 test functions",
+      "Actual output": "service modules importing UI: none; app.py uses 13 service modules; 200 test functions",
       "Status": "Pass"
     },
     {
@@ -588,7 +588,7 @@
       "Function": "Behaviour at larger data volumes",
       "Expected output": "With 1,000 tasks: ranking p95 < 1 s and listing p95 < 100 ms; database location configurable",
       "Test procedure": "Insert 1,000 synthetic tasks; time ranking and listing; check STUDYFLOW_DB support",
-      "Actual output": "ranking p95 30.275 ms; listing p95 14.003 ms; database path configurable=True",
+      "Actual output": "ranking p95 7.346 ms; listing p95 7.521 ms; database path configurable=True",
       "Status": "Pass"
     },
     {
