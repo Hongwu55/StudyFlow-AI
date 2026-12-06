@@ -14,7 +14,7 @@ The website runs the entry point `deploy/streamlit_app.py`, which switches on pu
 |---|---|
 | One SQLite file on your computer | A private, temporary database for each visitor, chosen by a random code in the page address (`?s=…`). Refreshing the page keeps the data; another visitor cannot see it |
 | Starts empty | Starts with the fictional demo tasks and classes used by the test tasks T1–T8 |
-| Data kept until you delete it | Databases not used for 24 hours are deleted |
+| Data kept until you delete it | The server copy is deleted after 24 hours without use; a copy kept in the visitor's own browser brings the data back after that, and after a server restart |
 | Optional live LLM mode with your API key | Live LLM mode is off; visitors are never asked for a key |
 | — | A notice asks visitors to use made-up tasks only; the sidebar lists the test tasks and links to the questionnaire |
 
@@ -45,8 +45,11 @@ The website runs the entry point `deploy/streamlit_app.py`, which switches on pu
   "wake up" button, and the app starts again within a minute. Open it yourself shortly before a session.
 - The hosting gives about 1 GB of memory, enough for 10–20 people at the same time. The Evaluation Centre's
   "Run all AI scenarios" button is the heaviest action, so the test tasks do not use it.
-- Restarting or updating the app clears all visitor databases. That is fine for testing: nothing in them is
-  needed after the session, because the results come from the questionnaire.
+- Restarting, rebooting or updating the app (and the app going to sleep) clears the visitor databases on the
+  server. Since version 1.4 the app keeps a compressed copy of each visitor's data in their own browser
+  (`localStorage`, `src/browser_backup.py`) and restores it when the server no longer has it, so deleted records
+  stay deleted and new records are kept. The copy belongs to that browser: another browser or device, or a
+  private window, starts with the demo records. Clearing the browser's site data removes the copy.
 - To take the website down after the evaluation, open the app's menu at share.streamlit.io → **Delete**.
 - After deploying, put the app address into `Document_Sources/report/report_config.json` (`app_url`) and the
   Google Form (line 21 of `create_forms.gs`, or edit the form), so the report and the form show the real link.

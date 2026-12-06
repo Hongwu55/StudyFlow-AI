@@ -68,7 +68,7 @@ Changes are never applied directly: the chatbot shows a proposal and the student
 ## 3. Tests and evidence
 
 ```powershell
-python -m pytest -q                       # 388 automated tests (unit, integration, UI via Streamlit AppTest)
+python -m pytest -q                       # 400 automated tests (unit, integration, UI via Streamlit AppTest)
 python -m evaluation.run_all              # regenerates all Chapter 4 evidence in docs/evidence/ (about 3–4 min)
 python -m evaluation.ai_scenarios         # AI feature evaluation only
 python -m evaluation.verification         # functional / integration / non-functional test tables only

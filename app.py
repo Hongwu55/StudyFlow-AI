@@ -36,7 +36,7 @@ from src.reminder_service import (SNOOZE_OPTIONS, due_reminders, get_reminder_se
 from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, daily_limit, delete_study_block, done_minutes,
                                     generate_schedule, list_study_blocks, reschedule_study_block,
                                     save_study_blocks, set_block_done)
-from src import public_mode
+from src import browser_backup, public_mode
 from src.security import attempt_unlock, configured_passcode, lockout_remaining
 from src.storage import TIME_ZONE, init_db, local_now, record_activity, set_database_resolver
 from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_task, delete_tasks,
@@ -1177,7 +1177,7 @@ def _rating_rows(stats: dict, label: str) -> pd.DataFrame:
 
 def _bar_chart(frame: pd.DataFrame, label: str, value: str, title: str, domain: tuple, fmt: str):
     """Horizontal bars, one hue, sorted by value. Each name sits above its bar, so long names fit on a phone."""
-    sort = alt.EncodingSortField(field=value, order='descending')
+    sort = list(frame.sort_values(value, ascending=False, kind='stable')[label])   # same order in every layer
     base = alt.Chart(frame).encode(y=alt.Y(f'{label}:N', sort=sort, axis=None),
                                    tooltip=[alt.Tooltip(f'{label}:N'), alt.Tooltip(f'{value}:Q', format=fmt)])
     x = alt.X(f'{value}:Q', scale=alt.Scale(domain=domain), title=None, axis=alt.Axis(grid=True, tickCount=5))
@@ -1573,21 +1573,84 @@ def public_settings() -> dict:
     return settings
 
 
-def start_public_session(settings: dict) -> None:
-    """Give this visitor a private, temporary database (see src/public_mode.py)."""
+# Browser copy of a public visitor's data (src/browser_backup.py). The script runs in the app page (Streamlit
+# components v2) and only uses this site's localStorage; it never sends the data anywhere else.
+BROWSER_STORE_JS = '''
+const PREFIX = 'studyflow_ai_backup_v1:';
+const LAST = 'studyflow_ai_backup_v1_last';
+const answered = new Set();
+export default function(component) {
+    const { data, setTriggerValue } = component;
+    if (!data) return;
+    try {
+        if (data.action === 'save') {
+            localStorage.setItem(PREFIX + data.token, JSON.stringify(data.payload));
+            localStorage.setItem(LAST, data.token);
+        } else if (data.action === 'load' && !answered.has(data.request)) {
+            answered.add(data.request);
+            const token = data.token || localStorage.getItem(LAST);
+            const raw = token ? localStorage.getItem(PREFIX + token) : null;
+            setTriggerValue('loaded', raw ? {found: true, token: token, payload: JSON.parse(raw)} : {found: false});
+        }
+    } catch (error) {           // storage blocked or full: carry on without the browser copy
+        if (data.action === 'load') setTriggerValue('loaded', {found: false, error: String(error)});
+    }
+}
+'''
+
+
+@st.cache_resource
+def browser_store():
+    from streamlit.components.v2 import component
+    return component('studyflow_browser_store', js=BROWSER_STORE_JS)
+
+
+def skip_browser_copy() -> None:
+    st.session_state['backup_checked'] = True
+
+
+def start_public_session(settings: dict) -> bool:
+    """Give this visitor a private database (see src/public_mode.py).
+
+    When the server has no database for the visitor (a new visitor, or the server restarted after a reboot or
+    sleep), first ask the browser for its saved copy and restore it. Returns False while waiting for the browser.
+    """
     base = public_mode.sessions_dir(settings)
     token = st.session_state.get('public_token')
     if token is None:
         candidate = st.query_params.get('s', '')
-        token = candidate if public_mode.valid_token(candidate) else public_mode.new_token()
-        st.session_state['public_token'] = token
+        token = candidate if public_mode.valid_token(candidate) else None
+    restored = False
+    if (token is None or not public_mode.session_db(token, base).exists()) \
+            and not st.session_state.get('backup_checked'):
+        request = st.session_state.setdefault('backup_request', public_mode.new_token())
+        result = browser_store()(key='browser_backup_load', data={'action': 'load', 'token': token,
+                                                                   'request': request},
+                                 on_loaded_change=lambda: None)
+        loaded = getattr(result, 'loaded', None)
+        if not isinstance(loaded, dict):
+            st.info('Loading your saved data…', icon='⏳')
+            st.button('Start without saved data', on_click=skip_browser_copy)
+            return False
+        st.session_state['backup_checked'] = True
+        saved_token = loaded.get('token')
+        if loaded.get('found') and public_mode.valid_token(saved_token) and token in (None, saved_token):
+            base.mkdir(parents=True, exist_ok=True)
+            restored = browser_backup.restore(loaded.get('payload'), saved_token,
+                                              public_mode.session_db(saved_token, base))
+            if restored:
+                token = saved_token
+    token = token or public_mode.new_token()
+    st.session_state['public_token'] = token
     if st.query_params.get('s') != token:
         st.query_params['s'] = token
     set_database_resolver(lambda: public_mode.session_db(st.session_state['public_token'], base))
     path = public_mode.session_db(token, base)
     if path.exists():
         public_mode.touch(path)
-        return
+        if restored:
+            st.session_state['flash_message'] = 'Welcome back! Your data was restored from this browser.'
+        return True
     base.mkdir(parents=True, exist_ok=True)
     public_mode.purge_expired(base)
     init_db()
@@ -1595,11 +1658,30 @@ def start_public_session(settings: dict) -> None:
     seed()
     st.session_state['flash_message'] = ('Welcome! Fictional example tasks and classes were added so you can try '
                                          'the test tasks listed in the sidebar.')
+    return True
+
+
+def save_browser_copy(settings: dict, key: str) -> None:
+    """Send a copy of the visitor's database to their browser when it has changed since the last copy."""
+    token = st.session_state.get('public_token')
+    if not public_mode.valid_token(token):
+        return
+    path = public_mode.session_db(token, public_mode.sessions_dir(settings))
+    mark = browser_backup.fingerprint(path)
+    data = None
+    if mark and mark != st.session_state.get('backup_mark'):
+        try:
+            data = {'action': 'save', 'token': token, 'payload': browser_backup.snapshot(path, token)}
+            st.session_state['backup_mark'] = mark
+        except (OSError, sqlite3.Error):
+            data = None
+    with st.sidebar:
+        browser_store()(key=key, data=data)
 
 
 def public_sidebar(settings: dict) -> None:
-    st.caption(f'Public test version · your data is private to this page link and deleted after '
-               f'{public_mode.RETENTION_HOURS} hours of inactivity. Use made-up tasks only.')
+    st.caption('Public test version · your data is private to this page link and a copy is kept in this browser, '
+               'so it comes back after the server restarts. Use made-up tasks only.')
     with st.expander('🧪 Test tasks (T1–T8)', expanded=False):
         for code, text in public_mode.EVALUATION_TASKS:
             st.markdown(f'**{code}.** {text}')
@@ -1629,8 +1711,10 @@ def main() -> None:
     settings = public_settings()
     public = public_mode.enabled(settings)
     st.session_state['public_mode'] = public
-    if public:
-        start_public_session(settings)
+    if not public:
+        set_database_resolver(None)          # local prototype: always the one SQLite file (STUDYFLOW_DB)
+    elif not start_public_session(settings):
+        return
     if not passcode_gate():
         return
     init_db()
@@ -1651,6 +1735,7 @@ def main() -> None:
             st.rerun()
         if public:
             public_sidebar(settings)
+            save_browser_copy(settings, 'browser_backup_save_start')
         else:
             st.caption('Single-user local prototype · data stored in SQLite on this computer.')
         if os.environ.get('STUDYFLOW_PASSCODE'):
@@ -1667,6 +1752,8 @@ def main() -> None:
         section_page(page)
     else:
         PAGES[page]()
+    if public:
+        save_browser_copy(settings, 'browser_backup_save_end')
 
 
 if __name__ == '__main__':

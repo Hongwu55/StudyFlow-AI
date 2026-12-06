@@ -1,6 +1,6 @@
 # StudyFlow AI - runtime and test dependencies (Python 3.11 or newer)
 # Tested with Python 3.15.1, Streamlit 1.68.0, pandas 3.1.2, Altair 6.3.0, pytest 9.2.0
-streamlit>=1.50,<2
+streamlit>=1.68,<2   # components v2 (browser copy of public visitor data)
 pandas>=2.2
 altair>=5.4
 tzdata>=2025.1
