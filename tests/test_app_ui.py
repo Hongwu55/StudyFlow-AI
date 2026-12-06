@@ -13,6 +13,7 @@ import pytest
 pytest.importorskip('streamlit')
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+from evaluation.ui_pages import ALL_PAGES, open_page  # noqa: E402
 from seed_demo import seed  # noqa: E402
 from src.reminder_service import list_reminders  # noqa: E402
 from src.scheduling_service import list_study_blocks  # noqa: E402
@@ -37,7 +38,7 @@ def start(page: str | None = None) -> AppTest:
     app.run()
     assert not app.exception
     if page:
-        app.sidebar.radio[0].set_value(page).run()
+        open_page(app, page)
         assert not app.exception, [e.value for e in app.exception]
     return app
 
@@ -53,18 +54,20 @@ def chat_texts(app: AppTest) -> list[str]:
 def test_every_page_renders_with_demo_data(ui_db):
     seed(path=ui_db)
     app = start()
-    pages = list(app.sidebar.radio[0].options)
-    assert len(pages) == 11
-    for page in pages:
-        app.sidebar.radio[0].set_value(page).run()
+    assert len(app.sidebar.radio[0].options) == 7      # version 1.4: seven menu sections
+    for page in ALL_PAGES:                               # all eleven pages
+        open_page(app, page)
         assert not app.exception, (page, [e.value for e in app.exception])
         assert app.title, page
 
 
 def test_empty_database_pages_show_guidance(ui_db):
     app = start()
-    for page in app.sidebar.radio[0].options:
+    for page in app.sidebar.radio[0].options:     # each section, including the two overview pages
         app.sidebar.radio[0].set_value(page).run()
+        assert not app.exception, page
+    for page in ALL_PAGES:
+        open_page(app, page)
         assert not app.exception, page
 
 

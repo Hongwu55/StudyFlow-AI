@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from random import Random
 
+from evaluation.ui_pages import ALL_PAGES, open_page
 from evaluation.common import EVIDENCE_DIR, NOW, at, markdown_table, schedule_violations, temp_db, timed
 from src.calendar_service import calendar_items, day_agenda, week_start
 from src.chatbot_service import (answer_question, build_messages, confirm_action, schedule_preview,
@@ -643,11 +644,11 @@ def it14(db):
         app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=90)
         app.run()
         errors = 0
-        pages = list(app.sidebar.radio[0].options)
+        pages = list(ALL_PAGES)
         for page in pages:
-            app.sidebar.radio[0].set_value(page).run()
+            open_page(app, page)
             errors += len(app.exception)
-        app.sidebar.radio[0].set_value('✅ Task Management').run()
+        open_page(app, '✅ Task Management')
         next(t for t in app.text_input if t.label == 'Task title *').input('Created through UI')
         next(b for b in app.button if b.label == 'Save task').click().run()
         stored = any(t['title'] == 'Created through UI' for t in list_tasks(path=ui_db))
@@ -689,8 +690,8 @@ def nft01(db):
             app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=90)
             app.run()
             ok = 0
-            for page in app.sidebar.radio[0].options:
-                app.sidebar.radio[0].set_value(page).run()
+            for page in ALL_PAGES:
+                open_page(app, page)
                 ok += bool(app.title) and not app.exception
             results.append(ok)
         return f'pages passing: empty DB {results[0]}/11, seeded DB {results[1]}/11', results == [11, 11]
@@ -774,9 +775,9 @@ def nft07(db):
         first = (perf_counter() - t0) * 1000
         times = []
         for _ in range(2):
-            for page in app.sidebar.radio[0].options:
+            for page in ALL_PAGES:
                 t1 = perf_counter()
-                app.sidebar.radio[0].set_value(page).run()
+                open_page(app, page)
                 times.append((perf_counter() - t1) * 1000)
         times.sort()
         median = times[len(times) // 2]

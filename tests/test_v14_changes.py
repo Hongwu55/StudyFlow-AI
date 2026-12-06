@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from evaluation.ui_pages import open_page
 from src.calendar_service import calendar_items, ics_export
 from src.chatbot_service import answer_question, classify_intent, confirm_action, parse_due
 from src.event_service import create_event
@@ -245,17 +246,44 @@ def ui(tmp_path, monkeypatch):
     return db, start
 
 
-def test_navigation_order_puts_evaluation_last(ui):
+def test_menu_has_seven_sections_with_technical_last(ui):
     _, start = ui
     options = list(start().sidebar.radio[0].options)
-    assert options[:3] == ['🏠 Dashboard', '✅ Task Management', '📅 Fixed Schedule']
-    assert options[-1] == '🔬 Evaluation Centre'
+    assert options == ['🏠 Home', '🗂️ Manage Timetable', '💬 AI Chatbot', '🔔 Reminder Centre',
+                       '📈 Productivity Insights', '⚙️ Preferences & Privacy', '🛠️ Technical']
+
+
+def test_manage_timetable_overview_opens_each_feature_and_home_button_returns(ui):
+    db, start = ui
+    add(db, 'Essay', days=2)
+    app = start()
+    app.sidebar.radio[0].set_value('🗂️ Manage Timetable').run()
+    assert not app.exception and app.title[0].value == '🗂️ Manage Timetable'
+    assert any('1** open task(s)' in m.value for m in app.markdown)       # live details on the cards
+    next(b for b in app.button if b.label == 'Open Weekly Calendar →').click().run()
+    assert app.title[0].value == '🗓️ Weekly calendar'
+    assert next(r for r in app.radio if r.key == 'timetable_view').value == '🗓️ Weekly Calendar'
+    next(b for b in app.button if b.label == '⬅ 🗂️ Manage Timetable').click().run()
+    assert app.title[0].value == '🗂️ Manage Timetable'
+    next(b for b in app.button if b.label == '🏠 Home').click().run()
+    assert app.sidebar.radio[0].value == '🏠 Home' and app.title[0].value == '🏠 Home'
+    assert not any(b.label == '🏠 Home' for b in app.button)               # no Home button on Home itself
+
+
+def test_technical_section_holds_priority_and_evaluation(ui):
+    _, start = ui
+    app = start()
+    app.sidebar.radio[0].set_value('🛠️ Technical').run()
+    labels = [b.label for b in app.button]
+    assert 'Open Priority Recommendations →' in labels and 'Open Evaluation Centre →' in labels
+    next(b for b in app.button if b.label == 'Open Evaluation Centre →').click().run()
+    assert not app.exception and 'Evaluation' in app.title[0].value
 
 
 def test_calendar_page_offers_the_calendar_file_and_rolling_week(ui):
     _, start = ui
     app = start()
-    app.sidebar.radio[0].set_value('🗓️ Weekly Calendar').run()
+    open_page(app, '🗓️ Weekly Calendar')
     assert not app.exception
     labels = [b.label for b in app.button]
     assert '◀ Previous 7 days' in labels and 'Next 7 days ▶' in labels
@@ -265,7 +293,7 @@ def test_calendar_page_offers_the_calendar_file_and_rolling_week(ui):
 def test_daily_limit_is_saved_from_preferences(ui):
     db, start = ui
     app = start()
-    app.sidebar.radio[0].set_value('⚙️ Preferences & Privacy').run()
+    open_page(app, '⚙️ Preferences & Privacy')
     next(n for n in app.number_input if n.label.startswith('Most study per day')).set_value(2.5)
     next(b for b in app.button if b.label == 'Save preferences').click().run()
     assert not app.exception and get_preferences(path=db)['max_daily_minutes'] == 150
@@ -274,7 +302,7 @@ def test_daily_limit_is_saved_from_preferences(ui):
 def test_weekday_repeat_creates_both_days(ui):
     db, start = ui
     app = start()
-    app.sidebar.radio[0].set_value('📅 Fixed Schedule').run()
+    open_page(app, '📅 Fixed Schedule')
     next(t for t in app.text_input if t.label == 'Event title *').input('Maths lecture')
     first = next(d for d in app.date_input if d.label.startswith('Event date'))
     monday = datetime.now().date() + timedelta(days=7 - datetime.now().weekday())

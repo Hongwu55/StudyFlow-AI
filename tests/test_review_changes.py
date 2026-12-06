@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from evaluation.ui_pages import open_page
 from src.chatbot_service import (answer_question, classify_intent, confirm_action, infer_category,
                                  propose_move_action, task_from_history)
 from src.event_service import create_event, list_events, update_event
@@ -254,7 +255,8 @@ def test_dashboard_quick_action_opens_add_task(ui):
     app = start()
     assert any('Getting started' in e.label for e in app.expander)
     next(b for b in app.button if b.label == '➕ Add task').click().run()
-    assert app.sidebar.radio[0].value == '✅ Task Management'
+    assert app.sidebar.radio[0].value == '🗂️ Manage Timetable'
+    assert next(r for r in app.radio if r.key == 'timetable_view').value == '✅ Task Management'
     assert next(r for r in app.radio if r.key == 'task_view').value.startswith('➕')
 
 
@@ -271,7 +273,7 @@ def test_dashboard_question_is_sent_to_the_chatbot(ui):
 def test_task_form_refuses_past_deadline_and_duplicate_unless_confirmed(ui):
     db, start = ui
     app = start()
-    app.sidebar.radio[0].set_value('✅ Task Management').run()
+    open_page(app, '✅ Task Management')
     next(t for t in app.text_input if t.label == 'Task title *').input('Old quiz')
     next(d for d in app.date_input if d.label == 'Deadline date *').set_value(datetime.now().date() - timedelta(days=1))
     next(b for b in app.button if b.label == 'Save task').click().run()
@@ -294,7 +296,7 @@ def test_task_filters_by_priority_and_due_window(ui):
     real_add(db, 'Urgent essay', 0.5, importance=5)
     real_add(db, 'Far reading', 20, importance=1)
     app = start()
-    app.sidebar.radio[0].set_value('✅ Task Management').run()
+    open_page(app, '✅ Task Management')
     view = next(r for r in app.radio if r.key == 'task_view')
     view.set_value(view.options[1]).run()
     next(s for s in app.selectbox if s.label == 'Due').set_value('Later than 7 days').run()
@@ -315,7 +317,7 @@ def test_missed_session_can_be_replanned(ui):
                       (past + timedelta(hours=1)).isoformat(timespec='minutes'), '2026-12-01T00:00:00Z'))
     app = start()
     assert any(b.label == '🔁 Re-plan missed work' for b in app.button)
-    app.sidebar.radio[0].set_value('📆 Schedule Recommendations').run()
+    open_page(app, '📆 Schedule Recommendations')
     assert any('missed or past study session' in w.value for w in app.warning)
     next(b for b in app.button if b.label == '🔁 Re-plan missed work').click().run()
     assert not app.exception and any(b.label == 'Save selected study blocks' for b in app.button) or \
@@ -327,7 +329,7 @@ def test_chat_move_confirmed_in_the_interface(ui):
     db, start = ui
     tid = real_add(db, 'Essay', 2)
     app = start()
-    app.sidebar.radio[0].set_value('💬 AI Chatbot').run()
+    open_page(app, '💬 AI Chatbot')
     app.chat_input[0].set_value('Move my task.').run()
     assert 'Which task should I move' in [m.value for msg in app.chat_message for m in msg.markdown][-1] or \
         'When should' in [m.value for msg in app.chat_message for m in msg.markdown][-1]

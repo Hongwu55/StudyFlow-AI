@@ -117,9 +117,31 @@ def deadline_label(task: dict, now: datetime) -> str:
     return STATUS_BADGES[deadline_status(task, now)]
 
 
+# Version 1.4: the sidebar menu has seven sections. Two sections group several pages and open on an overview.
+HOME = '🏠 Home'
+TIMETABLE = '🗂️ Manage Timetable'
+TECHNICAL = '🛠️ Technical'
+SECTION_PAGES = {
+    TIMETABLE: ('✅ Task Management', '📅 Fixed Schedule', '📆 Schedule Recommendations', '🗓️ Weekly Calendar'),
+    TECHNICAL: ('🧠 Priority Recommendations', '🔬 Evaluation Centre'),
+}
+SECTION_VIEW_KEYS = {TIMETABLE: 'timetable_view', TECHNICAL: 'technical_view'}
+OVERVIEW = '📋 Overview'
+
+
+def section_of(page: str) -> str:
+    """The sidebar section that contains ``page`` (a section is its own section)."""
+    return next((section for section, pages in SECTION_PAGES.items() if page in pages), page)
+
+
 def go_to(page: str, **state) -> None:
     """Button callback: switch page (and optionally set widget state) before the next run."""
-    st.session_state['nav'] = page
+    section = section_of(page)
+    st.session_state['nav'] = section
+    if section != page:
+        st.session_state[SECTION_VIEW_KEYS[section]] = page
+    elif section in SECTION_VIEW_KEYS:
+        st.session_state[SECTION_VIEW_KEYS[section]] = OVERVIEW
     st.session_state.update(state)
 
 
@@ -191,10 +213,14 @@ def pct_text(value: float | None) -> str:
 
 # --------------------------------------------------------------------------- dashboard
 GETTING_STARTED = dedent('''
+    Everything about your timetable is in **🗂️ Manage Timetable** in the menu.
+
     1. **Add your classes** in 📅 Fixed Schedule (they can repeat weekly). StudyFlow never plans study over them.
-    2. **Add tasks** — assignments, exams, projects or personal activities — with a deadline and a time estimate.
-    3. **See what to do first** on this dashboard or in 🧠 Priority Recommendations (each rank is explained).
-    4. **Plan your study time** in 📆 Schedule Recommendations, then keep or edit the suggested blocks.
+    2. **Add tasks** in ✅ Task Management — assignments, exams, projects or personal activities — with a deadline
+       and a time estimate.
+    3. **See what to do first** on this Home page (the 🛠️ Technical section explains each rank).
+    4. **Plan your study time** in 📆 Schedule Recommendations, then keep or edit the suggested blocks, and check
+       them in 🗓️ Weekly Calendar.
     5. **Ask the assistant** in 💬 AI Chatbot, e.g. “Help me plan my day” or “I have an exam next week”.
     6. **Tick off your work:** mark study sessions ✓ Done and tasks completed, so StudyFlow knows what is left.
 
@@ -212,7 +238,7 @@ def dashboard() -> None:
     now = local_now()
     tasks = list_tasks()
     metrics = calculate_metrics(tasks, now=now)
-    st.title('🎓 StudyFlow AI dashboard')
+    st.title('🏠 Home')
     st.caption(f'{now:%A, %d %B %Y · %I:%M %p} · Time zone: {TIME_ZONE}')
     first_visit = not st.session_state.get('seen_getting_started')
     with st.expander('👋 Getting started — how to use StudyFlow AI', expanded=first_visit and not tasks):
@@ -1269,20 +1295,135 @@ def preferences_page() -> None:
 
 
 # ------------------------------------------------------------------------------- main
-# Version 1.4: pages in the order a student uses them (set up, plan, check); evaluation tools last.
+# ------------------------------------------------------------------- section overviews
+def feature_card(column, page: str, about: str, details: list[str], button: str) -> None:
+    """One bordered card on an overview page: what the feature is for, live details and an Open button."""
+    with column.container(border=True):
+        st.markdown(f'#### {page}')
+        st.caption(about)
+        st.markdown('\n'.join(f'- {d}' for d in details))
+        st.button(button, key=f'open_{page}', type='primary', width='stretch', on_click=go_to, args=(page,))
+
+
+def timetable_overview() -> None:
+    now = local_now()
+    st.title('🗂️ Manage Timetable')
+    st.caption('Your tasks, classes, study plan and calendar in one place. Choose a feature below, or use the '
+               'switch at the top of the page.')
+    tasks = list_tasks()
+    open_tasks = [t for t in tasks if t['status'] != 'Completed']
+    metrics = calculate_metrics(tasks, now=now)
+    week_end = now + timedelta(days=7)
+    events = [e for e in list_events() if datetime.fromisoformat(e['end_at']) >= now]
+    events_week = [e for e in events if datetime.fromisoformat(e['start_at']) < week_end]
+    blocks = list_study_blocks()
+    upcoming = [b for b in blocks if datetime.fromisoformat(b['end_at']) > now]
+    planned_week = sum(int((datetime.fromisoformat(b['end_at']) - datetime.fromisoformat(b['start_at'])
+                            ).total_seconds() // 60) for b in upcoming if datetime.fromisoformat(b['start_at']) < week_end)
+    prefs = get_preferences()
+    limit = daily_limit(prefs)
+    items = calendar_items(start=now.date(), days=7, now=now)
+    today = day_agenda(items, now.date())
+    nxt = events[0] if events else None
+    future = [t for t in open_tasks if datetime.fromisoformat(t['deadline']) >= now]
+    next_due = min(future, key=lambda t: t['deadline']) if future else None
+
+    st.markdown('**Suggested order:** ① add your classes → ② add your tasks → ③ plan study time → '
+                '④ check the week.')
+    row1 = st.columns(2)
+    feature_card(row1[0], '📅 Fixed Schedule', 'Classes, exams, work shifts and other times you are busy. '
+                 'Study is never planned over them.',
+                 [f'**{len(events_week)}** fixed event(s) in the next 7 days',
+                  f"Next: **{nxt['title']}**, {fmt_dt(nxt['start_at'])}" if nxt else 'No upcoming events yet',
+                  'A class can repeat weekly on several weekdays'], 'Open Fixed Schedule →')
+    feature_card(row1[1], '✅ Task Management', 'Add, edit, complete and delete assignments, exams, projects '
+                 'and personal tasks.',
+                 [f"**{metrics['active']}** open task(s) · **{metrics['due_next_7_days']}** due in 7 days · "
+                  f"**{metrics['overdue']}** overdue",
+                  f"Next deadline: **{next_due['title']}**, {fmt_dt(next_due['deadline'])}" if next_due
+                  else 'No upcoming deadlines',
+                  'Tick several tasks to complete them at once'], 'Open Task Management →')
+    row2 = st.columns(2)
+    missed = missed_sessions(now)
+    feature_card(row2[0], '📆 Schedule Recommendations', 'Let StudyFlow find free study time around your '
+                 'classes and deadlines, then save the blocks you want.',
+                 [f'**{len(upcoming)}** upcoming study session(s), **{_hours(planned_week)}** in the next 7 days',
+                  f'Daily limit: **{limit / 60:g} h**' if limit else 'Daily limit: none',
+                  f'⚠️ **{len(missed)}** missed session(s) to mark done or re-plan' if missed
+                  else 'No missed sessions'], 'Open Schedule Recommendations →')
+    feature_card(row2[1], '🗓️ Weekly Calendar', 'See classes, study sessions and deadlines for the next 7 days, '
+                 'and download them to your phone calendar.',
+                 [f'**{len(today)}** item(s) today · **{len(items)}** in the next 7 days',
+                  f"**{sum(i['kind'] == 'Deadline' for i in items)}** deadline(s) in the next 7 days",
+                  'Calendar file (.ics) for phone alerts'], 'Open Weekly Calendar →')
+
+
+def _hours(minutes: int) -> str:
+    return f'{minutes // 60} h {minutes % 60:02d} min' if minutes >= 60 else f'{minutes} min'
+
+
+def technical_overview() -> None:
+    st.title('🛠️ Technical')
+    st.caption('How StudyFlow ranks your tasks, and tools used to test and evaluate the system. Most students '
+               'do not need this section day to day.')
+    ranked = [t for t in rank_tasks(list_tasks(), now=local_now()) if t['status'] != 'Completed']
+    levels = {level: sum(t['priority_level'] == level for t in ranked) for level in ('High', 'Medium', 'Low')}
+    cols = st.columns(2)
+    feature_card(cols[0], '🧠 Priority Recommendations', 'The ranked list of your open tasks with a breakdown of '
+                 'why each task scores as it does.',
+                 [f"**{levels['High']}** high · **{levels['Medium']}** medium · **{levels['Low']}** low priority",
+                  f"Top task: **{ranked[0]['title']}** ({ranked[0]['priority_score']:.1f}/100)" if ranked
+                  else 'No open tasks to rank',
+                  'Score = deadline urgency, importance, nearby deadlines, difficulty'],
+                 'Open Priority Recommendations →')
+    feature_card(cols[1], '🔬 Evaluation Centre', 'Checks used for the project evaluation. Nothing here changes '
+                 'your data.',
+                 ['Read-only data integrity audit', 'AI scenario evaluation on a temporary database',
+                  'System Usability Scale (SUS) calculator'], 'Open Evaluation Centre →')
+
+
+SECTION_OVERVIEWS = {TIMETABLE: timetable_overview, TECHNICAL: technical_overview}
+
+
+def section_page(section: str) -> None:
+    """A grouped section: a switch between its overview and its pages (the switch keeps the chosen page)."""
+    options = (OVERVIEW, *SECTION_PAGES[section])
+    choice = st.radio(section, options, horizontal=True, key=SECTION_VIEW_KEYS[section],
+                      label_visibility='collapsed')
+    if choice == OVERVIEW:
+        SECTION_OVERVIEWS[section]()
+    else:
+        PAGES[choice]()
+
+
+def top_bar(section: str) -> None:
+    """Version 1.4: a Home button (and a way back to the section overview) at the top of every other page."""
+    key = SECTION_VIEW_KEYS.get(section)
+    sub = st.session_state.get(key, OVERVIEW) if key else OVERVIEW
+    in_feature = sub != OVERVIEW
+    with st.container(horizontal=True, vertical_alignment='center', key='top_bar'):
+        st.button('🏠 Home', key='top_home', on_click=go_to, args=(HOME,), help='Back to the Home page')
+        if in_feature:
+            st.button(f'⬅ {section}', key='top_back', on_click=go_to, args=(section,))
+        st.caption(' › '.join(['Home', section] + ([sub] if in_feature else [])))
+
+
+# Version 1.4: seven menu sections in the order a student uses them; the technical section is last.
 PAGES = {
-    '🏠 Dashboard': dashboard,
+    HOME: dashboard,
     '✅ Task Management': task_management,
     '📅 Fixed Schedule': fixed_schedule,
     '📆 Schedule Recommendations': schedule_recommendations,
     '🗓️ Weekly Calendar': weekly_calendar,
     '💬 AI Chatbot': chatbot_page,
     '🔔 Reminder Centre': reminder_centre,
-    '🧠 Priority Recommendations': priority_recommendations,
     '📈 Productivity Insights': productivity_page,
     '⚙️ Preferences & Privacy': preferences_page,
+    '🧠 Priority Recommendations': priority_recommendations,
     '🔬 Evaluation Centre': evaluation_centre,
 }
+SECTIONS = (HOME, TIMETABLE, '💬 AI Chatbot', '🔔 Reminder Centre', '📈 Productivity Insights',
+            '⚙️ Preferences & Privacy', TECHNICAL)
 
 
 def passcode_gate() -> bool:
@@ -1383,7 +1524,9 @@ def main() -> None:
     with st.sidebar:
         st.header('🎓 StudyFlow AI')
         st.caption(f'AI-powered student productivity assistant · v{APP_VERSION}')
-        page = st.radio('Navigation', list(PAGES), label_visibility='collapsed', key='nav')
+        page = st.radio('Navigation', SECTIONS, label_visibility='collapsed', key='nav')
+        if page in SECTION_PAGES:
+            st.caption('Includes: ' + ', '.join(p.split(' ', 1)[1] for p in SECTION_PAGES[page]))
         st.divider()
         if st.button('Load sample demo records', help='Only works when there are no tasks or fixed events.'):
             from seed_demo import seed
@@ -1400,8 +1543,13 @@ def main() -> None:
     if public:
         st.info('**Test version of a final-year project.** Please use made-up tasks only and do not enter personal '
                 'details. The test tasks and the feedback questionnaire are in the sidebar.', icon='🧪')
+    if page != HOME:
+        top_bar(page)
     render_flash()
-    PAGES[page]()
+    if page in SECTION_PAGES:
+        section_page(page)
+    else:
+        PAGES[page]()
 
 
 if __name__ == '__main__':

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from evaluation.ui_pages import open_page
 from src.chatbot_service import SCORE_EXPLANATION, answer_question, classify_intent
 from src.event_service import create_event
 from src.reminder_service import (EARLY_DEADLINE_LEADS, get_reminder_settings, list_reminders,
@@ -166,7 +167,7 @@ def test_task_page_stays_on_manage_view_and_deletes_several_tasks(tmp_path, monk
                     estimated_minutes=60, importance=3, difficulty=3, path=db)
     app = st_testing.AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'app.py'), default_timeout=90)
     app.run()
-    app.sidebar.radio[0].set_value(next(p for p in app.sidebar.radio[0].options if 'Task' in p)).run()
+    open_page(app, '✅ Task Management')
     view = next(r for r in app.radio if r.key == 'task_view')
     view.set_value(view.options[1]).run()
     picker = next(m for m in app.multiselect if m.key.startswith('delete_pick'))

@@ -4,25 +4,21 @@ Environment: python 3.15.1, platform Windows-11-10.0.26300-SP0, processor Intel6
 
 | tasks | blocks_planned | allocation_pct | priority_ms_median | schedule_ms_median | db_list_tasks_ms_median | chat_priority_ms_median | chat_plan_ms_median | reminder_sync_ms | audit_ms_median |
 |---|---|---|---|---|---|---|---|---|---|
-| 10 | 19 | 100.0 | 0.342 | 2.68 | 4.3 | 40.212 | 40.368 | 24.67 | 31.523 |
-| 30 | 37 | 60.5 | 0.982 | 8.568 | 4.548 | 43.767 | 43.748 | 18.64 | 28.612 |
-| 60 | 35 | 33.4 | 1.832 | 11.794 | 5.533 | 54.732 | 51.559 | 26.5 | 35.903 |
-| 120 | 40 | 15.9 | 3.479 | 25.267 | 5.412 | 62.503 | 48.779 | 67.91 | 38.508 |
-| 500 | 31 | 2.9 | 14.762 | 151.189 | 10.274 | 213.048 | 204.75 | 126.11 | 71.869 |
-| 1000 | 17 | 0.8 | 28.21 | 314.3 | 15.831 | 390.18 | 407.098 | 205.42 | 107.656 |
+| 10 | 19 | 100.0 | 0.325 | 2.837 | 4.851 | 41.87 | 45.009 | 12.24 | 22.402 |
+| 30 | 37 | 60.5 | 1.893 | 8.864 | 4.473 | 46.657 | 45.422 | 19.55 | 31.667 |
+| 60 | 35 | 33.4 | 1.834 | 12.413 | 4.97 | 52.112 | 54.028 | 25.58 | 35.535 |
+| 120 | 40 | 15.9 | 3.695 | 25.086 | 6.082 | 48.1 | 47.143 | 35.7 | 36.697 |
+| 500 | 31 | 2.9 | 16.33 | 148.196 | 12.33 | 201.981 | 208.252 | 114.1 | 71.673 |
+| 1000 | 17 | 0.8 | 24.229 | 75.422 | 4.763 | 91.774 | 90.742 | 78.73 | 30.51 |
 
-UI: first script run 1355.5 ms (cold, includes imports).
+UI: first script run 1416.1 ms (cold, includes imports).
 
 | page | median_ms | max_ms | errors |
 |---|---|---|---|
-| Dashboard | 333.4 | 338.0 | 0 |
-| Task Management | 245.3 | 249.0 | 0 |
-| Fixed Schedule | 239.5 | 241.1 | 0 |
-| Schedule Recommendations | 261.1 | 261.2 | 0 |
-| Weekly Calendar | 490.9 | 510.2 | 0 |
-| AI Chatbot | 233.5 | 256.4 | 0 |
-| Reminder Centre | 250.5 | 255.2 | 0 |
-| Priority Recommendations | 301.4 | 392.2 | 0 |
-| Productivity Insights | 329.6 | 334.4 | 0 |
-| Preferences & Privacy | 267.2 | 391.0 | 0 |
-| Evaluation Centre | 257.4 | 316.5 | 0 |
+| Home | 323.4 | 327.4 | 0 |
+| Manage Timetable | 293.6 | 295.5 | 0 |
+| AI Chatbot | 235.3 | 330.2 | 0 |
+| Reminder Centre | 237.8 | 248.3 | 0 |
+| Productivity Insights | 312.0 | 328.3 | 0 |
+| Preferences & Privacy | 262.7 | 264.2 | 0 |
+| Technical | 246.3 | 256.2 | 0 |
