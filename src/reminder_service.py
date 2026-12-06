@@ -123,7 +123,7 @@ def _history(reminders: Sequence[Mapping]) -> dict[int,dict]:
 
 # Wording of deadline reminders follows the task category (an exam is not an assignment).
 DEADLINE_NOUNS = {'Assignment': 'assignment', 'Exam': 'exam', 'Project': 'project',
-                  'Study': 'study task', 'Other': 'task'}
+                  'Study': 'study task', 'Personal': 'personal task', 'Other': 'task'}
 
 
 def _candidate(*, kind: str, task: Mapping, source_id: int, target: datetime,

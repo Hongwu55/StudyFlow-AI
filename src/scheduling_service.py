@@ -128,6 +128,12 @@ class _BusyTimeline:
         return None, min(limit, following)
 
 
+def study_day_set(prefs: Mapping) -> set[int]:
+    """Weekdays (0 = Monday) the student studies on; all days when the preference is absent (version 1.3)."""
+    raw = str(prefs.get('study_days') or '0123456')
+    return {int(c) for c in raw if c in '0123456'} or set(range(7))
+
+
 def _next_block(*, now: datetime, deadline: datetime, days: int, prefs: Mapping,
                 timeline: _BusyTimeline, remaining_minutes: int, max_block_minutes: int):
     """Find the earliest legal slot; returns (start, end) or None.
@@ -141,7 +147,11 @@ def _next_block(*, now: datetime, deadline: datetime, days: int, prefs: Mapping,
     end_limit = min(horizon, deadline)
     step = timedelta(minutes=STEP_MINUTES)
     candidate_day = now.date()
+    study_days = study_day_set(prefs)
     while candidate_day <= end_limit.date():
+        if candidate_day.weekday() not in study_days:
+            candidate_day += timedelta(days=1)
+            continue
         window_start = datetime.combine(candidate_day, study_start)
         window_end = min(datetime.combine(candidate_day, study_end), end_limit)
         candidate = _quarter_ceil(max(window_start, now))
@@ -283,11 +293,12 @@ def free_study_minutes(*, now: datetime, days: int, preferences: Mapping,
     study_start, study_end = _clock(preferences['study_start']), _clock(preferences['study_end'])
     busy = [_period(e) for e in events] + [_period(b) for b in blocks]
     result = []
+    study_days = study_day_set(preferences)
     for offset in range(days):
         day = (now + timedelta(days=offset)).date()
         start = max(datetime.combine(day, study_start), now)
         end = datetime.combine(day, study_end)
-        if end <= start:
+        if end <= start or day.weekday() not in study_days:
             result.append({'date': day.isoformat(), 'window_minutes': 0, 'busy_minutes': 0,
                            'free_minutes': 0})
             continue

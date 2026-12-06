@@ -175,6 +175,10 @@ def init_db(path: str | Path | None = None) -> None:
         if 'early_deadline_reminders' not in columns:
             conn.execute('ALTER TABLE reminder_settings ADD COLUMN early_deadline_reminders INTEGER NOT NULL '
                          'DEFAULT 0 CHECK(early_deadline_reminders IN (0,1))')
+        # Version 1.3: the days of the week the student wants to study (0 = Monday ... 6 = Sunday).
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(preferences)')}
+        if 'study_days' not in columns:
+            conn.execute("ALTER TABLE preferences ADD COLUMN study_days TEXT NOT NULL DEFAULT '0123456'")
 
 
 def utc_stamp(at: datetime | None = None) -> str:

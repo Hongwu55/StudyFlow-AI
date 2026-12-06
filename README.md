@@ -1,17 +1,17 @@
 # StudyFlow AI — AI-Powered Student Productivity and Schedule Management System
 
-Capstone Project 2 — final prototype (version 1.2; see `docs/CHANGELOG.md`).
+Capstone Project 2 — final prototype (version 1.3; see `docs/CHANGELOG.md`).
 A single-user, local web application (Streamlit + SQLite) that helps university students
 manage academic tasks and study time with four intelligent features. For the user evaluation it can also run as a
 public test website where every visitor gets private, temporary data ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 
 | # | Feature (CP1 requirement) | How it works |
 |---|---|---|
-| FR1 | Task management | Create, edit, complete, delete, search and monitor tasks (title, description, deadline, duration, category, importance, difficulty, status). |
+| FR1 | Task management | Create, edit, complete, delete (several at once), search, filter (progress, priority, due window, category), sort and monitor tasks, including personal activities. Duplicate and past-deadline checks; one status colour scheme (🔴 overdue, 🟠 due soon, 🔵 upcoming, ✅ completed). |
 | FR2 | Intelligent task prioritisation | Explainable weighted score: urgency 0.55, importance 0.25, nearby-deadline workload 0.12, difficulty 0.08, duration −0.02 → High / Medium / Low with a reason and a factor chart. |
 | FR3 | Adaptive reminders | In-app deadline and study-session reminders. Lead times depend on priority (High 24 h/3 h/30 min, Medium 3 h/30 min, Low 30 min), optionally also 1 week and 3 days before, adapt to snoozes/dismissals, respect quiet hours. |
-| FR4 | Personalised schedule suggestions | Constraint-based planner (study hours, breaks, classes, saved sessions, deadlines). Strategies: priority-first, earliest-deadline-first and **auto** (keeps whichever fits more work). Students review/edit before saving. |
-| FR5 | AI chatbot | Natural-language questions and commands grounded on the student's data: priorities, deadlines, free time, today's plan, schedule suggestions, task look-up, **"Add task … due Friday 5pm"** and **"Mark task #3 complete"** (always confirmed first). Optional live LLM (any OpenAI-compatible API, including local models) with consent and redaction. |
+| FR4 | Personalised schedule suggestions | Constraint-based planner (study hours and days, breaks, classes, saved sessions, deadlines); missed sessions can be re-planned in one click; classes can be edited and clashes are named. Strategies: priority-first, earliest-deadline-first and **auto** (keeps whichever fits more work). Students review/edit before saving. |
+| FR5 | AI chatbot | Natural-language questions and commands grounded on the student's data: priorities, deadlines, free time, today's plan, schedule suggestions, task look-up, daily study time, what to do when a task cannot be finished, **"Add task … due Friday 5pm"**, **"I have an exam on Monday 9am"**, **"Move task #2 to Friday 5pm"** and **"Mark task #3 complete"** (always confirmed first; missing details are asked for). Optional live LLM (any OpenAI-compatible API, including local models) with consent and redaction. |
 | FR6 | Calendar / daily view | Weekly calendar chart of classes, study sessions and deadlines plus a daily agenda. |
 | — | Productivity insights | Completion and on-time rates, plan coverage, recommendation and reminder acceptance, chatbot response time (CP1 effectiveness indicators). |
 | — | Evaluation centre | Read-only integrity audit, reproducible AI scenario evaluation, SUS calculator. |
@@ -59,14 +59,16 @@ Without them the chatbot runs in its offline mode: deterministic natural-languag
 
 Try: `What should I prioritise first?` · `What is due this week?` · `How much free time do I have?` ·
 `What's my plan for today?` · `Suggest a study plan for this week` · `When is the database lab due?` ·
-`Add task Physics lab report due Friday 5pm, 2 hours, important` · `Mark task #3 complete` · `Reopen task #3`.
+`Add task Physics lab report due Friday 5pm, 2 hours, important` · `Mark task #3 complete` · `Reopen task #3` ·
+`Help me plan my day` · `How much time should I allocate to studying?` · `I have an exam next week` ·
+`Move task #2 to Friday 5pm` · `I cannot complete my task today`.
 
 Changes are never applied directly: the chatbot shows a proposal and the student clicks **Confirm change** or **Cancel**.
 
 ## 3. Tests and evidence
 
 ```powershell
-python -m pytest -q                       # 313 automated tests (unit, integration, UI via Streamlit AppTest)
+python -m pytest -q                       # 349 automated tests (unit, integration, UI via Streamlit AppTest)
 python -m evaluation.run_all              # regenerates all Chapter 4 evidence in docs/evidence/ (about 3–4 min)
 python -m evaluation.ai_scenarios         # AI feature evaluation only
 python -m evaluation.verification         # functional / integration / non-functional test tables only

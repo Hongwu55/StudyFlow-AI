@@ -13,7 +13,8 @@ from pathlib import Path
 from src.storage import (checked_local, db_connection, log_activity, rows_to_dicts,
                          utc_stamp)
 
-CATEGORIES = ('Assignment', 'Exam', 'Project', 'Study', 'Other')
+# 'Personal' was added in version 1.3 so personal activities can be told apart from coursework.
+CATEGORIES = ('Assignment', 'Exam', 'Project', 'Study', 'Personal', 'Other')
 STATUSES = ('Not started', 'In progress', 'Completed')
 
 
@@ -100,6 +101,19 @@ def list_tasks(*, status: str = 'All', search: str = '',
     statement += " ORDER BY CASE WHEN status='Completed' THEN 1 ELSE 0 END, deadline ASC, id ASC"
     with db_connection(path) as conn:
         return rows_to_dicts(conn.execute(statement, params).fetchall())
+
+
+def find_duplicates(title: str, deadline: datetime, *, exclude_id: int | None = None,
+                    path: str | Path | None = None) -> list[dict]:
+    """Unfinished tasks with the same title (ignoring case and spaces) due on the same day (version 1.3)."""
+    if not isinstance(title, str) or not isinstance(deadline, datetime):
+        return []
+    key = ' '.join(title.split()).lower()
+    day = deadline.date().isoformat()
+    with db_connection(path) as conn:
+        rows = rows_to_dicts(conn.execute("SELECT * FROM tasks WHERE status!='Completed' AND substr(deadline,1,10)=?",
+                                          (day,)).fetchall())
+    return [r for r in rows if ' '.join(r['title'].split()).lower() == key and r['id'] != exclude_id]
 
 
 def get_task(task_id: int, *, path: str | Path | None = None) -> dict | None:
