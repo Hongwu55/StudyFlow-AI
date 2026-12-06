@@ -41,7 +41,7 @@ from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_ta
                               get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
-APP_VERSION = '1.1 (CP2 final)'
+APP_VERSION = '1.2 (CP2 final)'
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Study session': '#2563EB', 'Deadline': '#DC2626'}
 DATA_ERRORS = (ValueError, LookupError, sqlite3.Error)
 
