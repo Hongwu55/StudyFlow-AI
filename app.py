@@ -21,8 +21,8 @@ import pandas as pd
 import streamlit as st
 
 from src.calendar_service import calendar_items, day_agenda, ics_export
-from src.chatbot_service import (ChatbotError, answer_question, confirm_action,
-                                 is_local_endpoint, llm_settings, schedule_preview)
+from src.chatbot_service import (ChatbotError, after_change_follow_ups, answer_question, apply_action,
+                                 is_local_endpoint, llm_settings, pending_summary, schedule_preview)
 from src.data_service import export_all_data, reset_all_data
 from src.evaluation_service import read_only_audit, sus_score
 from src.event_service import EVENT_TYPES, create_event, delete_event, list_events, update_event
@@ -43,7 +43,7 @@ from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_ta
                               find_duplicates, get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
-APP_VERSION = '1.7.1 (CP2 final)'
+APP_VERSION = '1.8 (CP2 final)'
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Study session': '#2563EB', 'Deadline': '#DC2626'}
 DATA_ERRORS = (ValueError, LookupError, sqlite3.Error)
 
@@ -1003,12 +1003,22 @@ def chatbot_page() -> None:
     st.info('**Privacy:** live mode sends task titles, deadlines, priorities, planned sessions and reminders '
             '(descriptions excluded; e-mails and long numbers masked) only after you opt in. '
             'Chat text is not stored in the database.', icon='🔒')
-    st.caption('Try a question:')
-    cols = st.columns(3)
-    for index, text in enumerate(QUICK_QUESTIONS):
-        if cols[index % 3].button(text, key=f'quick_{text}', width='stretch'):
-            st.session_state['chat_queued_question'] = text
-            st.rerun()
+    # Version 1.8: example buttons while the chat is empty; afterwards, follow-up buttons that fit the last answer.
+    def quick_buttons(texts, prefix: str) -> None:
+        cols = st.columns(3)
+        for index, text in enumerate(texts):
+            if cols[index % 3].button(text, key=f'{prefix}_{index}_{text}', width='stretch'):
+                st.session_state['chat_queued_question'] = text
+                st.rerun()
+    if not st.session_state['chat_messages']:
+        st.caption('Try a question:')
+        quick_buttons(QUICK_QUESTIONS, 'quick')
+        st.caption('You can also change things by chatting, for example “I have AI tutorial every Tuesday 2-4pm”, '
+                   '“I finished tonight\'s session”, “move my 8pm session to 9pm”, “the essay will take 5 hours”, '
+                   '“delete task #3” or “undo”. Every change asks you to confirm first.')
+    else:
+        with st.expander('More example questions'):
+            quick_buttons(QUICK_QUESTIONS, 'quick')
     # Version 1.4: the conversation scrolls inside its own box and the input sits under it. A chat input pinned to
     # the bottom of the page made Streamlit keep the whole page "stuck to the bottom", which could pull the page
     # back down (twitching) while a student scrolled up to the top.
@@ -1022,6 +1032,24 @@ def chatbot_page() -> None:
     else:
         st.caption('Your conversation will appear here. Ask a question below or press one of the examples.')
     pending = st.session_state.get('chat_pending_action')
+
+    def run_change(change: dict) -> None:
+        """Version 1.8: run a confirmed change and keep its undo record (only the last one)."""
+        try:
+            outcome, undo = apply_action(change, now=local_now())
+        except DATA_ERRORS as exc:
+            st.session_state['chat_messages'].append({'role': 'assistant', 'content': '⚠️ ' + str(exc)})
+            st.session_state['chat_follow_ups'] = []
+        else:
+            st.session_state['chat_messages'].append({'role': 'assistant', 'content': '✅ ' + outcome})
+            if change['action'] == 'undo':
+                st.session_state.pop('chat_last_change', None)
+                st.session_state['chat_follow_ups'] = ['What is due this week?', 'Help me plan my day']
+            else:
+                st.session_state['chat_last_change'] = undo
+                st.session_state['chat_follow_ups'] = after_change_follow_ups(change['action'])
+        st.session_state.pop('chat_pending_action', None)
+        st.rerun()
     if pending and pending['action'] == 'save_blocks':
         # Version 1.4: a plan suggestion can be saved straight from the chat. Typing a new question skips it.
         with st.container(border=True):
@@ -1030,15 +1058,7 @@ def chatbot_page() -> None:
                 + ('…' if pending['count'] > 4 else '') + '.')
             ok_col, cancel_col = st.columns(2)
             if ok_col.button(f"💾 Save these {pending['count']} block(s)", type='primary', key='chat_save_blocks'):
-                try:
-                    outcome = confirm_action(pending, now=local_now())
-                except DATA_ERRORS as exc:
-                    st.session_state['chat_messages'].append(
-                        {'role': 'assistant', 'content': f'⚠️ Could not save the blocks: {exc} Ask for a new plan.'})
-                else:
-                    st.session_state['chat_messages'].append({'role': 'assistant', 'content': '✅ ' + outcome})
-                st.session_state.pop('chat_pending_action', None)
-                st.rerun()
+                run_change(pending)
             if cancel_col.button('Not now', key='chat_skip_blocks'):
                 st.session_state.pop('chat_pending_action', None)
                 st.session_state['chat_messages'].append({'role': 'assistant',
@@ -1046,34 +1066,24 @@ def chatbot_page() -> None:
                 st.rerun()
     elif pending:
         with st.container(border=True):
-            if pending['action'] == 'set_status':
-                st.warning(f"Pending confirmation: task #{pending['task_id']} “{pending['title']}” → "
-                           f"{pending['status']}. Nothing has been changed yet.")
-            elif pending['action'] == 'update_deadline':
-                st.warning(f"Pending confirmation: move the deadline of task #{pending['task_id']} "
-                           f"“{pending['title']}” from {fmt_dt(pending['old_deadline'])} to "
-                           f"{fmt_dt(pending['deadline'])}. Nothing has been changed yet.")
-            else:
-                st.warning(f"Pending confirmation: add “{pending['title']}” ({pending['category']}), due "
-                           f"{fmt_dt(pending['deadline'])}, {pending['estimated_minutes']} min. Nothing saved yet.")
+            st.warning('Pending confirmation: ' + pending_summary(pending) + ' Nothing has been changed yet.')
             ok_col, cancel_col = st.columns(2)
-            if ok_col.button('Confirm change', type='primary', key='chat_confirm'):
-                try:
-                    outcome = confirm_action(pending, now=local_now())
-                except DATA_ERRORS as exc:
-                    st.session_state['chat_messages'].append({'role': 'assistant', 'content': '⚠️ ' + str(exc)})
-                else:
-                    st.session_state['chat_messages'].append({'role': 'assistant', 'content': '✅ ' + outcome})
-                st.session_state.pop('chat_pending_action', None)
-                st.rerun()
+            if ok_col.button('Undo it' if pending['action'] == 'undo' else 'Confirm change', type='primary',
+                             key='chat_confirm'):
+                run_change(pending)
             if cancel_col.button('Cancel', key='chat_cancel'):
                 st.session_state.pop('chat_pending_action', None)
                 st.session_state['chat_messages'].append({'role': 'assistant',
                                                           'content': 'Change cancelled; no data was modified.'})
                 st.rerun()
+    follow = st.session_state.get('chat_follow_ups') or []
+    if follow and st.session_state['chat_messages'] and (not pending or pending['action'] == 'save_blocks'):
+        st.caption('Ask next:')
+        quick_buttons(follow, 'follow')
     if st.button('Clear conversation', key='chat_clear'):
         st.session_state['chat_messages'] = []
-        st.session_state.pop('chat_pending_action', None)
+        for key in ('chat_pending_action', 'chat_last_change', 'chat_follow_ups'):
+            st.session_state.pop(key, None)
         st.rerun()
     with st.container(key='chat_input_box'):   # inside a container, so the input is not pinned to the page bottom
         typed = st.chat_input('Ask StudyFlow… e.g. “I have an exam next Monday” or “Move task #2 to Friday 5pm”',
@@ -1088,7 +1098,8 @@ def chatbot_page() -> None:
         try:
             with st.spinner('Thinking…'):
                 response = answer_question(question, now=local_now(), history=prior, api_key=api_key,
-                                           consent=consent, model=model, base_url=base_url)
+                                           consent=consent, model=model, base_url=base_url,
+                                           last_change=st.session_state.get('chat_last_change'))
         except (ValueError, ChatbotError, sqlite3.Error) as exc:
             response = {'mode': 'error', 'intent': '-', 'text': '⚠️ ' + str(exc), 'proposal': None, 'elapsed_ms': 0}
         mode_label = {'offline': 'Offline assistant', 'llm': 'Live LLM — check critical details',
@@ -1103,6 +1114,7 @@ def chatbot_page() -> None:
                     + f" · {response['elapsed_ms']:.0f} ms"})
         if response.get('proposal'):
             st.session_state['chat_pending_action'] = response['proposal']
+        st.session_state['chat_follow_ups'] = response.get('follow_ups') or []
         st.session_state['chat_messages'] = st.session_state['chat_messages'][-30:]
         st.rerun()
 

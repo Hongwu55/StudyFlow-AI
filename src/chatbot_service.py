@@ -24,18 +24,21 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-from src.event_service import list_events
+from src.event_service import create_events, delete_events, find_conflict, list_events
 from src.nlu_labels import ACTION_INTENTS
 from src.nlu_service import english_dates, slot_values
 from src.nlu_service import understand as nlu_understand
 from src.preference_service import WEEKDAY_NAMES, get_preferences
 from src.priority_service import rank_tasks
 from src.reminder_service import list_reminders
-from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, free_study_minutes, generate_schedule,
-                                    list_study_blocks, save_study_blocks)
+from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, check_block_move, delete_study_block, free_study_minutes,
+                                    generate_schedule, list_study_blocks, log_study_time, reschedule_study_block,
+                                    save_study_blocks, set_block_done)
 from src.storage import local_now, record_activity
-from src.task_service import (create_task, find_duplicates, get_task, list_tasks, set_task_status, update_task,
-                              validate_task)
+from src.task_service import (create_task, delete_task, find_duplicates, get_task, list_tasks, set_task_status,
+                              update_task, validate_task)
+from src.undo_service import capture as capture_rows
+from src.undo_service import undo as undo_change
 
 DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 API_URL = DEFAULT_BASE_URL + '/chat/completions'
@@ -62,7 +65,8 @@ SYSTEM_INSTRUCTIONS = (
     'Never state that you created, edited, deleted, completed, or rescheduled anything. '
     'Do not suggest you can notify a student when the Streamlit app is closed. '
     'If the student wants a change, explain the confirm-action commands: '
-    '"Add task <title> due <date/time>", "Move task #<id> to <date/time>" or "Mark task #<id> complete". '
+    '"Add task <title> due <date/time>", "Move task #<id> to <date/time>", "Mark task #<id> complete", '
+    '"I have <class> every <day> <start>-<end>", "I finished tonight\'s session", "Delete task #<id>" or "Undo". '
     'If a request is missing details (which task, which date), ask a short clarifying question. '
     'End advice with one concrete next step where possible. '
     'Avoid reproducing unrelated personal data. Stay concise and helpful. '
@@ -707,18 +711,146 @@ def save_offer(intent: str, snapshot: Mapping, now: datetime, question: str = ''
 def confirm_action(proposal: Mapping, *, now: datetime | None = None,
                    path: str | Path | None = None) -> str:
     """Execute a confirmed proposal (status change, new task, deadline move or suggested blocks)."""
+    return apply_action(proposal, now=now, path=path)[0]
+
+
+def _touched(proposal: Mapping) -> tuple[list[int], list[int]]:
+    """The existing tasks and fixed events a proposal can change (copied first so it can be undone)."""
+    tasks = [proposal['task_id']] if 'task_id' in proposal else []
+    tasks += [b['task_id'] for b in proposal.get('blocks', [])]
+    if 'block' in proposal:
+        tasks.append(proposal['block']['task_id'])
+    events = [e['id'] for e in proposal.get('events', []) if 'id' in e]
+    return [int(t) for t in tasks], [int(e) for e in events]
+
+
+def _undo_label(p: Mapping) -> str:
+    action = p.get('action')
+    title = p.get('title') or (p.get('block') or {}).get('task_title', '')
+    blocks = p.get('blocks') or []
+    return {
+        'create_task': f'adding task “{title}”',
+        'set_status': f"marking task #{p.get('task_id')} “{title}” as {p.get('status')}",
+        'update_deadline': f"moving the deadline of task #{p.get('task_id')} “{title}”",
+        'save_blocks': f"saving {p.get('count', len(blocks))} study block(s)",
+        'add_events': f"adding “{title}” to your fixed schedule",
+        'delete_events': f"deleting “{title}” from your fixed schedule",
+        'delete_task': f"deleting task #{p.get('task_id')} “{title}”",
+        'edit_task': f"changing task #{p.get('task_id')} “{title}”",
+        'session_done': f"ticking off {len(blocks)} study session(s)",
+        'session_skip': f"removing {len(blocks)} study session(s)",
+        'session_move': f"moving the {title} study session",
+        'log_study': f"recording {_minutes_text(int(p.get('minutes', 0)))} of study for “{title}”",
+    }.get(action, 'the last change')
+
+
+def apply_action(proposal: Mapping, *, now: datetime | None = None,
+                 path: str | Path | None = None) -> tuple[str, dict | None]:
+    """Version 1.8: execute a confirmed proposal and return (message, undo record). The undo record holds the
+    rows as they were before (see ``src/undo_service.py``); it is None for an undo itself."""
+    if proposal.get('action') == 'undo':
+        return undo_change(proposal['change'], path=path), None
+    task_ids, event_ids = _touched(proposal)
+    before = capture_rows(task_ids=task_ids, event_ids=event_ids, path=path)
+    message, new_tasks, new_events = _execute(proposal, now=now, path=path)
+    for tid in new_tasks:
+        before['tasks'][tid], before['task_blocks'][tid] = None, []
+    for eid in new_events:
+        before['events'][eid] = None
+    after = capture_rows(task_ids=before['tasks'], event_ids=before['events'], path=path)
+    return message, {'label': _undo_label(proposal), 'action': proposal.get('action'), 'before': before,
+                     'after': after}
+
+
+def _same_block(path, brief: Mapping) -> dict:
+    current = next((b for b in list_study_blocks(path=path) if int(b['id']) == int(brief['id'])), None)
+    if current is None or current['start_at'] != brief['start_at'] or current['end_at'] != brief['end_at'] \
+            or current.get('completed_at'):
+        raise ValueError('That study session changed since I suggested this. Please ask again.')
+    return current
+
+
+def _execute(proposal: Mapping, *, now: datetime | None, path) -> tuple[str, list[int], list[int]]:
     action = proposal.get('action')
+    when = _checked_now(now) if now else local_now()
     if action == 'set_status':
-        return confirm_status_action(proposal, now=now, path=path)
+        return confirm_status_action(proposal, now=now, path=path), [], []
     if action == 'save_blocks':
         blocks = [{'task_id': int(b['task_id']), 'start_at': b['start_at'], 'end_at': b['end_at']}
                   for b in proposal.get('blocks', [])]
-        count = save_study_blocks(blocks, now=_checked_now(now) if now else local_now(), path=path,
-                                  proposed_count=len(blocks), edited_count=0)
+        count = save_study_blocks(blocks, now=when, path=path, proposed_count=len(blocks), edited_count=0)
         return (f'Saved {count} study block(s). They are in Schedule Recommendations and on the Weekly Calendar, '
-                'and you will get a reminder before each one.')
+                'and you will get a reminder before each one.'), [], []
     if action == 'update_deadline':
-        return confirm_deadline_change(proposal, now=now, path=path)
+        return confirm_deadline_change(proposal, now=now, path=path), [], []
+    if action == 'add_events':
+        items = [{'title': proposal['title'], 'event_type': proposal['event_type'],
+                  'start_at': _iso_date(e['start_at']), 'end_at': _iso_date(e['end_at'])} for e in proposal['events']]
+        ids = create_events(items, path=path)
+        span = (f"{items[0]['start_at']:%a %d %b}" if len(items) == 1
+                else f"{items[0]['start_at']:%d %b}–{items[-1]['start_at']:%d %b %Y}")
+        return (f"Added {len(ids)} × “{proposal['title']}” ({proposal['event_type'].lower()}, {span}) to your Fixed "
+                'Schedule. Study plans will keep that time free.'), [], ids
+    if action == 'delete_events':
+        current = {int(e['id']): e for e in list_events(path=path)}
+        for e in proposal['events']:
+            row = current.get(int(e['id']))
+            if row is None or row['start_at'] != e['start_at'] or row['title'] != e['title']:
+                raise ValueError('That event changed since I suggested this. Please ask again.')
+        count = delete_events([int(e['id']) for e in proposal['events']], path=path)
+        return f"Deleted {count} × “{proposal['title']}” from your Fixed Schedule.", [], []
+    if action == 'delete_task':
+        current = get_task(int(proposal['task_id']), path=path)
+        if current is None or current['title'] != proposal['title'] or current['deadline'] != proposal['deadline']:
+            raise ValueError('Task changed since the proposal was created. Please ask again.')
+        delete_task(int(proposal['task_id']), now=now, path=path)
+        return f"Deleted task #{proposal['task_id']} “{proposal['title']}” and its study sessions.", [], []
+    if action == 'edit_task':
+        tid = int(proposal['task_id'])
+        current = get_task(tid, path=path)
+        if current is None or current['title'] != proposal['title'] or any(
+                current[k] != v for k, v in proposal['old'].items()):
+            raise ValueError('Task changed since the proposal was created. Please ask again.')
+        values = {k: current[k] for k in ('title', 'description', 'category', 'estimated_minutes', 'importance',
+                                          'difficulty', 'status')}
+        values.update(proposal['changes'])
+        removed = update_task(tid, deadline=_iso_date(current['deadline']), now=now, path=path,
+                              release_conflicting_blocks=True, **values)
+        text = f"Task #{tid} updated: " + '; '.join(
+            f"{_FIELD_NAMES[k]} {_field_text(k, proposal['old'][k])} → {_field_text(k, v)}"
+            for k, v in proposal['changes'].items()) + '.'
+        if removed:
+            text += f' {removed} saved study session(s) that no longer fit were removed.'
+        return text + ' Ask “Suggest a study plan for this week” to re-plan.', [], []
+    if action == 'session_done':
+        for brief in proposal['blocks']:
+            _same_block(path, brief)
+        for brief in proposal['blocks']:
+            set_block_done(int(brief['id']), True, now=now, path=path)
+        return (f"Ticked off {len(proposal['blocks'])} study session(s): "
+                + '; '.join(_session_line(b) for b in proposal['blocks'])
+                + '. That time now counts as studied, so the next plan needs less.'), [], []
+    if action == 'session_skip':
+        for brief in proposal['blocks']:
+            _same_block(path, brief)
+        for brief in proposal['blocks']:
+            delete_study_block(int(brief['id']), now=now, path=path)
+        return (f"Removed {len(proposal['blocks'])} study session(s). That study time is not done yet, so the next "
+                'plan you ask for fits it in again.'), [], []
+    if action == 'session_move':
+        brief = proposal['block']
+        _same_block(path, brief)
+        start, end = _iso_date(proposal['start_at']), _iso_date(proposal['end_at'])
+        reschedule_study_block(int(brief['id']), start_at=start, end_at=end, now=when, path=path)
+        return (f"Moved the {brief['task_title']} session to {start:%a %d %b, %I:%M %p}–{end:%I:%M %p}. "
+                'Its reminder moves with it.'), [], []
+    if action == 'log_study':
+        current = get_task(int(proposal['task_id']), path=path)
+        if current is None or current['title'] != proposal['title']:
+            raise ValueError('Task changed since the proposal was created. Please ask again.')
+        log_study_time(int(proposal['task_id']), int(proposal['minutes']), now=when, path=path)
+        return (f"Recorded {_minutes_text(int(proposal['minutes']))} of study for “{proposal['title']}”. The planner "
+                'counts it as done, so the next plan needs less time for this task.'), [], []
     if action != 'create_task':
         raise ValueError('Unsupported proposed change.')
     deadline = datetime.fromisoformat(str(proposal.get('deadline')))
@@ -732,7 +864,7 @@ def confirm_action(proposal: Mapping, *, now: datetime | None = None,
                       estimated_minutes=int(proposal.get('estimated_minutes', 60)),
                       importance=int(proposal.get('importance', 3)),
                       difficulty=int(proposal.get('difficulty', 3)), now=now, path=path)
-    return f"Task #{tid} “{title}” added (due {_iso_clock(proposal['deadline'])})."
+    return f"Task #{tid} “{title}” added (due {_iso_clock(proposal['deadline'])}).", [tid], []
 
 
 def confirm_deadline_change(proposal: Mapping, *, now: datetime | None = None,
@@ -754,7 +886,111 @@ def confirm_deadline_change(proposal: Mapping, *, now: datetime | None = None,
             'Generate a new plan in Schedule Recommendations to fit its study time.')
 
 
+def _events_confirmation(p: Mapping) -> str:
+    first, last = p['events'][0], p['events'][-1]
+    kind = p['event_type'].lower()
+    clock = f"{_iso_date(first['start_at']):%I:%M %p}–{_iso_date(first['end_at']):%I:%M %p}"
+    if p['repeat']:
+        text = (f"Confirm adding **{p['title']}** ({kind}) every {' and '.join(p['days'])}, {clock}: "
+                f"{len(p['events'])} date(s) from {_iso_date(first['start_at']):%a %d %b %Y} to "
+                f"{_iso_date(last['start_at']):%a %d %b %Y}? To repeat it for a different time, add “for 14 weeks” "
+                'or “until 26 Feb” to your message.')
+    elif len(p['events']) == 1:
+        text = f"Confirm adding **{p['title']}** ({kind}) on {_iso_date(first['start_at']):%A %d %b %Y}, {clock}?"
+    else:
+        text = (f"Confirm adding **{p['title']}** ({kind}), {clock}, on "
+                + ', '.join(f"{_iso_date(e['start_at']):%a %d %b}" for e in p['events']) + '?')
+    if p.get('skipped'):
+        text += (f"\n\n{len(p['skipped'])} date(s) are left out because they clash with your schedule: "
+                 + '; '.join(f"{_iso_date(s['start_at']):%a %d %b}" for s in p['skipped'][:5])
+                 + ('…' if len(p['skipped']) > 5 else '') + f". First clash: {p['skipped'][0]['reason']}")
+    text += '\n\nStudy plans will keep this time free. No changes have been made.'
+    if p['event_type'] == 'Exam':
+        text += (' To also plan revision for it, add a task too, for example “Add task '
+                 f"{p['title']} due {_iso_date(first['start_at']):%a %d %b %I%p}”.")
+    return text
+
+
+def pending_summary(p: Mapping) -> str:
+    """One line for the box that waits for Confirm / Cancel (version 1.8)."""
+    action = p['action']
+    if action == 'set_status':
+        return f"task #{p['task_id']} “{p['title']}” → {p['status']}."
+    if action == 'update_deadline':
+        return (f"move the deadline of task #{p['task_id']} “{p['title']}” from {_iso_clock(p['old_deadline'])} to "
+                f"{_iso_clock(p['deadline'])}.")
+    if action == 'create_task':
+        return (f"add “{p['title']}” ({p['category']}), due {_iso_clock(p['deadline'])}, "
+                f"{p['estimated_minutes']} min.")
+    if action == 'add_events':
+        return f"add {len(p['events'])} × “{p['title']}” ({p['event_type'].lower()}) to your Fixed Schedule."
+    if action == 'delete_events':
+        return f"delete {len(p['events'])} × “{p['title']}” from your Fixed Schedule."
+    if action == 'delete_task':
+        return f"delete task #{p['task_id']} “{p['title']}”."
+    if action == 'edit_task':
+        return f"change task #{p['task_id']} “{p['title']}”: " + '; '.join(
+            f"{_FIELD_NAMES[k]} → {_field_text(k, v)}" for k, v in p['changes'].items()) + '.'
+    if action == 'session_done':
+        return 'tick off ' + '; '.join(_session_line(b) for b in p['blocks']) + '.'
+    if action == 'session_skip':
+        return 'remove ' + '; '.join(_session_line(b) for b in p['blocks']) + '.'
+    if action == 'session_move':
+        return (f"move {_session_line(p['block'])} to {_iso_date(p['start_at']):%a %d %b, %I:%M %p}–"
+                f"{_iso_date(p['end_at']):%I:%M %p}.")
+    if action == 'log_study':
+        return f"record {_minutes_text(p['minutes'])} of study for “{p['title']}”."
+    if action == 'undo':
+        return f"undo {p['label']}."
+    return 'the change above.'
+
+
 def _confirmation_text(proposal: Mapping) -> str:
+    action = proposal['action']
+    if action == 'add_events':
+        return _events_confirmation(proposal)
+    if action == 'delete_events':
+        events = proposal['events']
+        when = (f"on {_iso_date(events[0]['start_at']):%A %d %b %Y, %I:%M %p}" if len(events) == 1 else
+                f"on {len(events)} dates ({_iso_date(events[0]['start_at']):%d %b}–"
+                f"{_iso_date(events[-1]['start_at']):%d %b %Y})")
+        return (f"Confirm deleting **{proposal['title']}** {when} from your Fixed Schedule? That time becomes free "
+                'for study plans. No changes have been made.')
+    if action == 'delete_task':
+        sessions = (f" and its {proposal['sessions']} saved study session(s)" if proposal['sessions'] else '')
+        return (f"Confirm deleting task #{proposal['task_id']} “{proposal['title']}” (due "
+                f"{_iso_clock(proposal['deadline'])}, {proposal['status']}){sessions}? You can undo it straight "
+                'after. No changes have been made.')
+    if action == 'edit_task':
+        text = (f"Confirm changing task #{proposal['task_id']} “{proposal['title']}”: " + '; '.join(
+            f"{_FIELD_NAMES[k]} {_field_text(k, proposal['old'][k])} → {_field_text(k, v)}"
+            for k, v in proposal['changes'].items()) + '? No changes have been made.')
+        new_minutes = proposal['changes'].get('estimated_minutes')
+        if new_minutes is not None and proposal.get('planned_minutes', 0) > new_minutes:
+            text += (f" Saved study sessions add up to {_minutes_text(proposal['planned_minutes'])}, so the latest "
+                     'ones that no longer fit will be removed.')
+        return text
+    if action == 'session_done':
+        return ('Confirm ticking off ' + ('this study session' if len(proposal['blocks']) == 1 else
+                                          f"these {len(proposal['blocks'])} study sessions") + ' as done?\n'
+                + _few([_session_line(b) for b in proposal['blocks']])
+                + '\n\nDone time counts as studied, so later plans need less. No changes have been made.')
+    if action == 'session_skip':
+        return ('Confirm removing ' + ('this study session' if len(proposal['blocks']) == 1 else
+                                      f"these {len(proposal['blocks'])} study sessions") + '?\n'
+                + _few([_session_line(b) for b in proposal['blocks']])
+                + '\n\nThe study time is not counted as done, so the next plan you ask for fits it in again. '
+                  'No changes have been made.')
+    if action == 'session_move':
+        return (f"Confirm moving {_session_line(proposal['block'])} to "
+                f"{_iso_date(proposal['start_at']):%a %d %b, %I:%M %p}–{_iso_date(proposal['end_at']):%I:%M %p}? "
+                'Your study hours, classes and the deadline were checked. No changes have been made.')
+    if action == 'log_study':
+        return (f"Confirm recording {_minutes_text(proposal['minutes'])} of study for task #{proposal['task_id']} "
+                f"“{proposal['title']}” (ending now)? The planner then needs that much less time for it. "
+                'No changes have been made.')
+    if action == 'undo':
+        return f"Confirm undoing the last change ({proposal['label']})? Nothing has been changed yet."
     if proposal['action'] == 'update_deadline':
         return (f"Confirm moving the deadline of task #{proposal['task_id']} “{proposal['title']}” from "
                 f"{_iso_clock(proposal['old_deadline'])} to {_iso_clock(proposal['deadline'])}? "
@@ -1271,7 +1507,15 @@ def offline_answer(question: str, snapshot: Mapping, *, intent: str | None = Non
                 'busy this week?” to see your timetable. You can also say “Add task Lab report due Friday 5pm”, '
                 '“I have an exam next week”, “Move task #2 to Friday 5pm”, “Mark task #1 complete” or “I finished '
                 'the lab report” (changes always ask for confirmation). After a study plan suggestion, press '
-                '**Save these blocks** to keep it. For open-ended help, configure an LLM API key and opt in.')
+                '**Save these blocks** to keep it.\n\n**You can also change your schedule by chatting:**\n'
+                '- Classes and fixed events: “I have AI tutorial every Tuesday 2-4pm”, “dentist tomorrow 3-4pm”, '
+                '“cancel tomorrow\'s AI tutorial”\n'
+                '- Study sessions: “I finished tonight\'s session”, “skip my 8pm session”, “move my Essay session to '
+                '9pm”, “I studied 1 hour on the lab report”\n'
+                '- Tasks: “the essay will take 5 hours”, “make the quiz very important”, “rename #2 to FYP draft”, '
+                '“delete task #3”\n'
+                '- “Undo” reverses the last change you confirmed here.\n\n'
+                'For open-ended help, configure an LLM API key and opt in.')
     if intent == 'classes':
         return _classes_answer(prompt, tasks, snapshot, now)
     if intent == 'cannot_finish':
@@ -1560,6 +1804,10 @@ def propose_from_understanding(understood: Mapping, *, now: datetime, history: S
                                     history=history, path=path)
         return (found, 'update_deadline') if found else None
     if intent == 'mark_done':
+        if task and _SESSION_WORD.search(task):     # version 1.8: "dah siap study session malam ni"
+            found = propose_session_action(f'I finished {english_dates(task)}', now=now, path=path)
+            if found is not None:
+                return found, 'study_session'
         if ref:
             found = propose_status_action(f'Mark task #{ref} complete', path=path) or {
                 'action': 'clarify', 'message': f'I could not find task #{ref}. Nothing was changed.'}
@@ -1586,14 +1834,622 @@ def propose_from_understanding(understood: Mapping, *, now: datetime, history: S
     return None
 
 
+# -------------------- version 1.8: classes, study sessions, task edits, deleting and undo, all from the chat
+# Every one of these only builds a proposal (or asks a question). Nothing changes until the student presses
+# Confirm, and the last confirmed change can be undone (src/undo_service.py).
+_CLOCK_RX = r'(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?'
+_TIME_RANGE = re.compile(rf'(?<![\d/:.])(?:from\s+)?{_CLOCK_RX}\s*(?:-|–|—|to|until|till)\s*{_CLOCK_RX}(?![\d/])',
+                         re.IGNORECASE)
+_WEEKDAY_WORD = re.compile(rf'\b({_WEEKDAY_ALT})s?\b', re.IGNORECASE)
+_EVERY = re.compile(r'\b(every|each|weekly)\b|\b(mon|tues|wednes|thurs|fri|satur|sun)days\b', re.IGNORECASE)
+_REPEAT_FOR = re.compile(r'\bfor\s+(?:the\s+next\s+)?(\d{1,2})\s+weeks?\b', re.IGNORECASE)
+_REPEAT_UNTIL = re.compile(r'\b(?:until|till|up to|through)\s+(.+)$', re.IGNORECASE)
+_DAY_WORD = re.compile(r'\b(today|tonight|tomorrow|tmrw?|yesterday|day after tomorrow)\b', re.IGNORECASE)
+DEFAULT_REPEAT_WEEKS = 12
+MAX_REPEAT_WEEKS = 26
+_EVENT_LEAD = re.compile(
+    r"^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:(?P<add>add|create|record|put|save|book|block(?:\s+out)?)\s+"
+    r"(?:in\s+)?|(?:i|we)\s+(?:have|'ve got|have got|got|will have|attend|go to|(?P<work>work))\b\s*"
+    r"|(?:i'm|i am|we're|we are)\s+(?:having|attending|going to|(?P<work2>working))\b\s*|there(?:'s| is)\s+)",
+    re.IGNORECASE)
+_EVENT_NOUN = re.compile(r'^(?:(?:a|an|the|my|new|our)\s+)*(?:(?:fixed\s+)?(?P<noun>event|class|commitment|lecture'
+                         r'|seminar)\b\s*(?:called|named|for|:|-|–)?\s*)?', re.IGNORECASE)
+_NOT_EVENT = re.compile(r"^\s*(?:what|when|where|which|who|why|how|is|are|am|do|does|did|can|could|should|would"
+                        r"|will|plan|schedule|move|reschedule|postpone|push|shift|delay|change|study|studied|revise"
+                        r"|i|i'm|i've|we|mark|tick|finish|finished|show|list|tell|give|help|delete|remove|cancel"
+                        r"|make|set|update|rename)\b", re.IGNORECASE)
+_EVENT_CUE = re.compile(
+    rf"(?:^|\s+)(?:(?:on|every|each|this|next|from|at|this coming)\s+)?(?:{_WEEKDAY_ALT})s?\b|\s+(?:every|each|weekly)\b"
+    rf"|(?:^|\s+)(?:on\s+|this\s+)?(?:today|tonight|tomorrow|tmrw?|day after tomorrow)\b"
+    rf"|\s+(?:on\s+)?\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{_MONTH_ALT})\b|\s+(?:on\s+)?(?:{_MONTH_ALT})\s+\d{{1,2}}\b"
+    rf"|\s+(?:on\s+)?\d{{1,2}}/\d{{1,2}}|\s+(?:on\s+)?\d{{4}}-\d", re.IGNORECASE)
+_DUE_CUE = re.compile(r'\b(due|deadline|submit\w*|hand in|handed in)\b', re.IGNORECASE)
+
+
+def _to_clock(hour: str, minute: str | None, suffix: str | None) -> time | None:
+    h, m = int(hour), int(minute or 0)
+    if m > 59:
+        return None
+    if suffix:
+        if not 1 <= h <= 12:
+            return None
+        h = h % 12 + (12 if suffix.lower().startswith('p') else 0)
+    elif h > 23:
+        return None
+    return time(h, m)
+
+
+def time_range(text: str) -> tuple[time, time, re.Match] | None:
+    """'2-4pm', '10am–6pm', '14:00-16:00', 'from 9.30 to 11am' -> (start, end, match). '1-2 hours' is not one."""
+    for m in _TIME_RANGE.finditer(text or ''):
+        h1, m1, s1, h2, m2, s2 = m.groups()
+        if not (s1 or s2 or (m1 and m2)):
+            continue
+        start, end = _to_clock(h1, m1, s1 or s2), _to_clock(h2, m2, s2 or s1)
+        if start and end and not s1 and s2 and start >= end:
+            start = _to_clock(h1, m1, 'am')            # '10-12pm' is 10 am to 12 pm
+        if start and end and s1 and not s2 and end <= start:
+            end = _to_clock(h2, m2, 'pm')              # '11am-1' is 11 am to 1 pm
+        if start and end and end > start:
+            return start, end, m
+    return None
+
+
+def _clock_in(text: str) -> time | None:
+    lower = (text or '').lower()
+    if m := _TIME_12.search(lower):
+        hour, minute = int(m.group(1)), int(m.group(2) or 0)
+        if 1 <= hour <= 12 and minute <= 59:
+            return time(hour % 12 + (12 if m.group(3) == 'pm' else 0), minute)
+    if m := _TIME_24.search(lower):
+        return time(int(m.group(1)), int(m.group(2)))
+    if re.search(r'\bnoon\b', lower):
+        return time(12, 0)
+    return None
+
+
+def infer_event_type(text: str) -> str:
+    t = text.lower()
+    if re.search(r'\b(exams?|tests?|quiz(zes)?|midterms?|finals?|paper)\b', t):
+        return 'Exam'
+    if re.search(r'\b(class(es)?|lectures?|tutorials?|labs?|seminars?|lessons?|practicals?|workshops?|studio|'
+                 r'courses?)\b', t):
+        return 'Class'
+    if re.search(r'\b(work|shift|part-?time|job|gym|workout|training|appointment|doctor|dentist|club|meeting|'
+                 r'church|mosque|temple|family|volunteer\w*|cca|sports?|practice|tuition)\b', t):
+        return 'Personal'
+    return 'Other'
+
+
+def _first_on_or_after(now: datetime, weekday: int, start: time) -> date:
+    day = now.date() + timedelta(days=(weekday - now.weekday()) % 7)
+    return day + timedelta(days=7) if datetime.combine(day, start) <= now else day
+
+
+def propose_event_action(message: str, *, now: datetime, path: str | Path | None = None) -> dict | None:
+    """'I have AI tutorial every Tuesday 2-4pm', 'Add part-time work Sat 10am-6pm', 'dentist tomorrow 3-4pm'.
+
+    A day and a time range make it a fixed event (a class, work shift, appointment ...); 'every' repeats it weekly
+    for ``DEFAULT_REPEAT_WEEKS`` weeks unless 'for N weeks' or 'until <date>' is given. Dates that clash with the
+    existing schedule are left out and named. Returns None when the message is not about a fixed event.
+    """
+    _checked_now(now)
+    text = (message or '').strip().rstrip('.!')
+    if not text or '?' in text or _DUE_CUE.search(text):
+        return None
+    lead = _EVENT_LEAD.match(text)
+    if lead is None and _NOT_EVENT.match(text):
+        return None
+    body_start = lead.end() if lead else 0
+    span = time_range(text)
+    rest = text if span is None else text[:span[2].start()] + ' ' + text[span[2].end():]
+    until_match = _REPEAT_UNTIL.search(rest)
+    plain = rest[:until_match.start()] if until_match else rest
+    days: list[int] = []
+    for w in _WEEKDAY_WORD.finditer(plain):
+        if (d := WEEKDAYS[w.group(1).lower()]) not in days:
+            days.append(d)
+    single = parse_due(plain, now)
+    noun = _EVENT_NOUN.match(text[body_start:])
+    named_event = bool(noun and noun.group('noun'))
+    if span is None:
+        if (lead and (lead.group('add') and named_event or not lead.group('add') and _EVERY.search(plain))
+                and (days or single)):
+            return {'action': 'clarify', 'message': 'From what time to what time? Say for example “Add class '
+                    'Database lecture every Monday 9-11am” or “I have AI tutorial every Tuesday 2-4pm”. Nothing '
+                    'was saved.'}
+        return None
+    if not days and single is None:
+        if lead and (lead.group('add') or named_event or _EVERY.search(plain)):
+            return {'action': 'clarify', 'message': 'Which day is it? Say for example “every Tuesday 2-4pm” or '
+                    '“tomorrow 2-4pm”. Nothing was saved.'}
+        return None
+    start_t, end_t, match = span
+    # the title is the text between the opening words and the first day or time
+    body = text[body_start:]
+    cuts = [c.start() for c in [_EVENT_CUE.search(body)] if c] + [max(0, match.start() - body_start)]
+    title = body[:min(cuts)]
+    title = re.sub(r'(?:\s+(?:from|at|on|every|each|is|are|in))+\s*$', '', title, flags=re.IGNORECASE)
+    title = _EVENT_NOUN.sub('', title, count=1).strip(' ,.:;-–"\'“”')
+    if lead and (lead.group('work') or lead.group('work2')):
+        title = (title + ' work') if 'work' not in title.lower() else title
+    if not title and (lead or named_event):
+        title = (noun.group('noun') if named_event else 'Event').capitalize()
+    if not title or not _name_words(title) and not lead:
+        return None
+    title = title[0].upper() + title[1:150]
+    repeat = bool(_EVERY.search(plain))
+    weeks, last = DEFAULT_REPEAT_WEEKS, None
+    if found := _REPEAT_FOR.search(rest):
+        weeks, repeat = max(1, min(int(found.group(1)), MAX_REPEAT_WEEKS)), True
+    if until_match and (until := parse_due(until_match.group(1), now)) is not None:
+        last, repeat = until.date(), True
+    dates: list[date] = []
+    if repeat:
+        days = days or [single.weekday()]
+        for d in days:
+            first = _first_on_or_after(now, d, start_t)
+            for k in range(MAX_REPEAT_WEEKS if last else weeks):
+                day = first + timedelta(weeks=k)
+                if last is not None and day > last:
+                    break
+                dates.append(day)
+    elif len(days) > 1:
+        dates = [_first_on_or_after(now, d, start_t) for d in days]
+    else:
+        dates = [single.date() if single else _first_on_or_after(now, days[0], start_t)]
+    dates.sort()
+    if not dates:
+        return {'action': 'clarify', 'message': f'“{until_match.group(1)}” is before the first date, so there is '
+                                                'nothing to add. Nothing was saved.'}
+    if datetime.combine(dates[0], start_t) <= now:
+        return {'action': 'clarify', 'message': f'{dates[0]:%a %d %b} {start_t:%I:%M %p} has already passed. '
+                                                'Nothing was saved.'}
+    kind = infer_event_type(f'{title} {text[:body_start]}')
+    keep, skipped = [], []
+    for day in dates:
+        start, end = datetime.combine(day, start_t), datetime.combine(day, end_t)
+        if clash := find_conflict(start, end, path=path):
+            skipped.append({'start_at': start.isoformat(timespec='minutes'), 'reason': clash})
+        else:
+            keep.append({'start_at': start.isoformat(timespec='minutes'), 'end_at': end.isoformat(timespec='minutes')})
+    if not keep:
+        return {'action': 'clarify', 'message': skipped[0]['reason'] + ' Nothing was saved.'}
+    return {'action': 'add_events', 'title': title, 'event_type': kind, 'repeat': repeat,
+            'days': [f'{date(2026, 12, 7) + timedelta(days=d):%A}' for d in sorted(days or {dates[0].weekday()})],
+            'events': keep, 'skipped': skipped}
+
+
+# ----------------------------------------------------------- finding a task or event named in a message
+_NAME_STOP = {'finished', 'finish', 'completed', 'complete', 'done', 'session', 'sessions', 'study', 'studied',
+              'studying', 'block', 'blocks', 'tonight', 'today', 'tomorrow', 'yesterday', 'skip', 'move', 'make',
+              'set', 'very', 'important', 'hard', 'easy', 'hours', 'hour', 'hrs', 'hr', 'mins', 'min', 'minutes',
+              'need', 'needs', 'more', 'extra', 'delete', 'remove', 'cancel', 'cancelled', 'canceled', 'was',
+              'pm', 'am', 'last', 'morning', 'afternoon', 'evening', 'please', 'can', 'you', 'my', 'all', 'every',
+              'just', 'already', 'did', 'spent', 'revised', 'worked', 'took', 'priority', 'difficult', 'should',
+              'change', 'update', 'estimate', 'estimated', 'rename', 'got', 'class', 'event', 'events', 'classes',
+              'of', 'one', 'drop', 'only', 'go', 'going', 'not', 'quite', 'really', 'now', 'actually', 'than'}
+
+
+def _name_words(text: str) -> set[str]:
+    return {w for w in _tokens(text) if w not in _NAME_STOP and not any(ch.isdigit() for ch in w)}
+
+
+def _find_task(text: str, tasks: Sequence[Mapping]) -> Mapping | None:
+    """'#3', a strong title match, or the only task whose title has every name word of the message ('the quiz').
+    'the physics essay' does not match 'Essay draft'."""
+    if m := _TASK_REF.search(text or ''):
+        return next((t for t in tasks if int(t['id']) == int(m.group(1))), None)
+    if (found := match_task(text, tasks, require_cue=False)) is not None:
+        return found
+    words = _name_words(text)
+    if not words:
+        return None
+    covering = [t for t in tasks if words <= _tokens(t['title'])]
+    return covering[0] if len(covering) == 1 else None
+
+
+def _day_in(text: str, now: datetime, *, past: bool = False) -> date | None:
+    """The day a message names: today, tonight, yesterday, tomorrow, a weekday or a date."""
+    lower = (text or '').lower()
+    if re.search(r'\b(today|tonight|this (morning|afternoon|evening))\b', lower):
+        return now.date()
+    if 'yesterday' in lower:
+        return now.date() - timedelta(days=1)
+    if past and (w := _WEEKDAY_WORD.search(lower)):
+        return now.date() - timedelta(days=(now.weekday() - WEEKDAYS[w.group(1).lower()]) % 7)
+    if _DAY_WORD.search(lower) or _EXPLICIT_DATE.search(lower):
+        found = parse_due(lower, now)
+        return found.date() if found else None
+    return None
+
+
+# ----------------------------------------------------------------------------------------- study sessions
+_SESSION_DONE = re.compile(r"\b(finished|completed|complete|done|did|attended|wrapped up|ticked off|tick off)\b",
+                           re.IGNORECASE)
+_SESSION_SKIP = re.compile(r"\b(skip|cancel|drop|remove|delete|can'?t (?:make|do|attend)|cannot (?:make|do|attend)|"
+                           r"won'?t (?:make|do|attend)|not (?:doing|going to do))\b", re.IGNORECASE)
+_SESSION_MOVE = re.compile(r'^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:move|reschedule|shift|push(?: back)?|'
+                           r'postpone|change|delay)\b', re.IGNORECASE)
+_STUDIED = re.compile(r"^\s*(?:i\s+)?(?:have\s+|'ve\s+|just\s+|already\s+)*(?:studied|revised|worked on|"
+                      r"spent)\b(?P<rest>.*)$", re.IGNORECASE)
+_DAY_NAMES = set(WEEKDAYS) | {'tonight', 'today', 'tomorrow', 'yesterday', 'tmr', 'tmrw', 'morning', 'afternoon',
+                              'evening', 'night', 'week', 'next', 'this', 'saved', 'planned', 'study', 'upcoming'}
+_PLURAL = re.compile(r'\b(sessions|blocks|all)\b', re.IGNORECASE)
+
+
+def _session_line(b: Mapping) -> str:
+    return (f"{b['task_title']} — {_iso_date(b['start_at']):%a %d %b, %I:%M %p}–"
+            f"{_iso_date(b['end_at']):%I:%M %p}")
+
+
+def _brief_block(b: Mapping) -> dict:
+    return {'id': int(b['id']), 'task_id': int(b['task_id']), 'task_title': b['task_title'],
+            'start_at': b['start_at'], 'end_at': b['end_at']}
+
+
+def _narrow_sessions(text: str, blocks: list[dict], now: datetime, *, past: bool) -> list[dict]:
+    if (day := _day_in(text, now, past=past)) is not None:
+        blocks = [b for b in blocks if _iso_date(b['start_at']).date() == day]
+    elif w := _WEEKDAY_WORD.search(text):
+        blocks = [b for b in blocks if _iso_date(b['start_at']).weekday() == WEEKDAYS[w.group(1).lower()]]
+    if (clock := _clock_in(text)) is not None:
+        blocks = [b for b in blocks if _iso_date(b['start_at']).time() == clock] or \
+                 [b for b in blocks if _iso_date(b['start_at']).hour == clock.hour]
+    named = _find_task(text, list({b['task_id']: {'id': b['task_id'], 'title': b['task_title']}
+                                   for b in blocks}.values()))
+    if named is not None:
+        blocks = [b for b in blocks if b['task_id'] == named['id']]
+    elif _name_words(text) - _DAY_NAMES:
+        return []                                    # a task was named, but it has no such session
+    return blocks
+
+
+def propose_session_action(message: str, *, now: datetime, path: str | Path | None = None) -> dict | None:
+    """Tick off, skip or move a saved study session, or record study done without one.
+
+    'I finished today's Essay session', 'skip tonight's session', 'move my 8pm session to 9pm',
+    'I studied 1 hour on the database lab'.
+    """
+    _checked_now(now)
+    text = (message or '').strip()
+    if not text or '?' in text:
+        return None
+    lower = text.lower()
+    text = _SUBJ_END.sub('', text) or text           # "skip tonight's session, I'm sick" -> the first part
+    open_blocks = [b for b in list_study_blocks(path=path) if not b.get('completed_at') and b['status'] != 'Completed']
+    if _SESSION_WORD.search(text) and not re.search(r'\b(plan|suggest|show|list|what|when)\b', lower):
+        kind = ('move' if _SESSION_MOVE.match(text) else 'skip' if _SESSION_SKIP.search(text)
+                else 'done' if _SESSION_DONE.search(text) else None)
+        if kind is None:
+            return None
+        if kind == 'done':
+            end_of_today = datetime.combine(now.date(), time(23, 59))
+            pool = [b for b in open_blocks if now - timedelta(days=3) <= _iso_date(b['start_at']) <= end_of_today]
+            chosen = _narrow_sessions(text, pool, now, past=True)
+            started = [b for b in chosen if _iso_date(b['start_at']) <= now]
+            if _PLURAL.search(text) and chosen:
+                pick = chosen
+            elif started:
+                pick = [started[-1]]                 # the session that was just studied
+            else:
+                pick = chosen if len(chosen) == 1 else []
+            if pick:
+                return {'action': 'session_done', 'blocks': [_brief_block(b) for b in pick]}
+            if chosen:
+                return {'action': 'clarify', 'message': 'Which session did you finish?\n' + _few(
+                    [_session_line(b) for b in chosen]) + f"\n\nSay for example “I finished the {chosen[0]['task_title']}"
+                    f" session at {_iso_date(chosen[0]['start_at']):%I%p}”. Nothing was changed."}
+            tasks = _open_tasks(path)
+            example = tasks[0]['title'] if tasks else 'my essay'
+            return {'action': 'clarify', 'message': (
+                'I could not find a saved study session that matches (from the last 3 days or today, not ticked off '
+                f'yet). If you studied without a saved session, say for example “I studied 1 hour on {example}” '
+                'and I will count it. Nothing was changed.')}
+        subject, target = text, ''
+        if kind == 'move':
+            parts = re.split(r'\s+(?:to|until|till)\s+', text)
+            if len(parts) > 1:
+                subject, target = ' '.join(parts[:-1]), parts[-1]
+        pool = [b for b in open_blocks if _iso_date(b['end_at']) > now]
+        chosen = _narrow_sessions(subject, pool, now, past=False)
+        where = 'You can also do this on **Schedule Recommendations → Saved study sessions**.'
+        if not chosen:
+            return {'action': 'clarify', 'message': ('No upcoming saved study session matches that. ' + (
+                'Your upcoming sessions:\n' + _few([_session_line(b) for b in pool]) if pool
+                else 'You have no upcoming saved study sessions.') + f' {where} Nothing was changed.')}
+        if kind == 'skip':
+            if len(chosen) > 1 and not _PLURAL.search(text):
+                return {'action': 'clarify', 'message': 'Which session should I remove?\n' + _few(
+                    [_session_line(b) for b in chosen]) + '\n\nName the task or the time, for example “skip the '
+                    f"{chosen[0]['task_title']} session at {_iso_date(chosen[0]['start_at']):%I%p}”. Nothing was changed."}
+            return {'action': 'session_skip', 'blocks': [_brief_block(b) for b in chosen]}
+        if len(chosen) > 1:
+            return {'action': 'clarify', 'message': 'Which session should I move?\n' + _few(
+                [_session_line(b) for b in chosen]) + '\n\nName the task or the time, for example “move the '
+                f"{chosen[0]['task_title']} session to 9pm”. {where} Nothing was changed."}
+        block = chosen[0]
+        old_start, old_end = _iso_date(block['start_at']), _iso_date(block['end_at'])
+        span = time_range(target)
+        clock = span[0] if span else _clock_in(target)
+        new_day = None
+        if _DAY_WORD.search(target) or _EXPLICIT_DATE.search(target):
+            if (found := parse_due(target, now)) is not None:
+                new_day = found.date()
+        if clock is None and new_day is None:
+            return {'action': 'clarify', 'message': (
+                f"When should the {block['task_title']} session ({_iso_date(block['start_at']):%a %d %b, %I:%M %p}) "
+                'move to? Say for example “move it to 9pm” or “move it to tomorrow 3pm”. ' + where)}
+        new_start = datetime.combine(new_day or old_start.date(), clock or old_start.time())
+        new_end = datetime.combine(new_start.date(), span[1]) if span else new_start + (old_end - old_start)
+        if new_start == old_start and new_end == old_end:
+            return {'action': 'clarify', 'message': 'The session is already at that time. Nothing was changed.'}
+        try:
+            check_block_move(int(block['id']), start_at=new_start, end_at=new_end, now=now, path=path)
+        except (ValueError, LookupError) as exc:
+            return {'action': 'clarify', 'message': f'I cannot move it to {new_start:%a %d %b, %I:%M %p}: {exc} '
+                                                    f'Nothing was changed.'}
+        return {'action': 'session_move', 'block': _brief_block(block),
+                'start_at': new_start.isoformat(timespec='minutes'), 'end_at': new_end.isoformat(timespec='minutes')}
+    if not (studied := _STUDIED.match(text)):
+        return None
+    rest = studied.group('rest')
+    minutes = _duration_from(rest)
+    tasks = _open_tasks(path)
+    task = _find_task(rest, tasks)
+    if task is None:
+        if minutes is None or not tasks:
+            return None
+        return {'action': 'clarify', 'message': 'Which task did you study for? Your unfinished tasks:\n'
+                + _task_list_text(tasks) + f"\n\nSay for example “I studied {_minutes_text(minutes)} on "
+                f"#{tasks[0]['id']}”. Nothing was changed."}
+    today_started = [b for b in open_blocks if b['task_id'] == task['id']
+                     and _iso_date(b['start_at']).date() == now.date() and _iso_date(b['start_at']) <= now]
+    if today_started:
+        return {'action': 'session_done', 'blocks': [_brief_block(b) for b in today_started]}
+    if minutes is None:
+        return {'action': 'clarify', 'message': f"How long did you study {task['title']}? Say for example “I "
+                f"studied {task['title']} for 1 hour” and I will count it. Nothing was changed."}
+    if not 5 <= minutes <= 720:
+        return {'action': 'clarify', 'message': 'Study time must be between 5 minutes and 12 hours. Nothing was changed.'}
+    return {'action': 'log_study', 'task_id': int(task['id']), 'title': task['title'], 'minutes': minutes}
+
+
+# --------------------------------------------------------------------------------- editing a task
+_IMPORTANCE_LEVELS = (
+    (re.compile(r'\bnot (?:very |that |so |really )?important\b|\blow(?:er)? priority\b|\bleast important\b'
+                r'|\bunimportant\b|\bnot urgent\b|\bless important\b', re.IGNORECASE), 2),
+    (re.compile(r'\b(?:very|really|extremely|super|most) important\b|\b(?:top|highest) priority\b|\burgent\b'
+                r'|\bcritical\b', re.IGNORECASE), 5),
+    (re.compile(r'\boptional\b', re.IGNORECASE), 1),
+    (re.compile(r'\b(?:normal|medium|average) (?:priority|importance)\b', re.IGNORECASE), 3),
+    (re.compile(r'\bimportant\b|\bhigh priority\b|\ba priority\b', re.IGNORECASE), 4))
+_DIFFICULTY_LEVELS = (
+    (re.compile(r'\b(?:very|really|extremely|super) (?:hard|difficult|tough)\b', re.IGNORECASE), 5),
+    (re.compile(r'\b(?:very|really|super) easy\b', re.IGNORECASE), 1),
+    (re.compile(r'\bnot (?:that |so |very )?(?:hard|difficult)\b', re.IGNORECASE), 2),
+    (re.compile(r'\b(?:medium|average|normal|moderate) (?:difficulty|level)\b|\bmoderately (?:hard|difficult)\b',
+                re.IGNORECASE), 3),
+    (re.compile(r'\b(?:hard|difficult|tough|challenging)\b', re.IGNORECASE), 4),
+    (re.compile(r'\b(?:easy|simple|straightforward)\b', re.IGNORECASE), 2))
+_TAKES = re.compile(r"\b(?:will take|takes|take|would take|going to take|should take|needs?|requires?|estimate[sd]?"
+                    r"|estimated|duration|length|long)\b", re.IGNORECASE)
+_EDIT_VERB = re.compile(r'^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:make|set|change|update|mark|put|raise'
+                        r'|lower|increase|reduce|edit)\b', re.IGNORECASE)
+_STATE_VERB = re.compile(r"\b(?:is|are|it's|its|will be|seems|looks|became|becomes|turned out)\b", re.IGNORECASE)
+_RENAME = re.compile(r'^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:rename|retitle)\s+(?P<a>.+?)\s+(?:to|as)\s+'
+                     r'(?P<b>.+?)\s*[.!]?\s*$|^\s*(?:please\s+)?change\s+the\s+(?:name|title)\s+of\s+(?P<c>.+?)\s+to\s+'
+                     r'(?P<d>.+?)\s*[.!]?\s*$', re.IGNORECASE)
+_MORE = re.compile(r'\b(more|extra|another|additional)\b', re.IGNORECASE)
+_QUESTION_START = re.compile(r'^\s*(?:what|when|where|which|who|why|how|is|are|am|do|does|did|can i|could i|should'
+                             r'|would|will i)\b', re.IGNORECASE)
+_IT = re.compile(r'\b(it|that one|this one|that task|this task|the task)\b', re.IGNORECASE)
+_FIELD_NAMES = {'title': 'name', 'estimated_minutes': 'estimated time', 'importance': 'importance',
+                'difficulty': 'difficulty'}
+
+
+def _level(text: str, levels) -> int | None:
+    return next((value for rx, value in levels if rx.search(text)), None)
+
+
+def _field_text(field: str, value) -> str:
+    if field == 'estimated_minutes':
+        return _minutes_text(int(value))
+    if field in ('importance', 'difficulty'):
+        return f'{value}/5'
+    return f'“{value}”'
+
+
+def propose_edit_action(message: str, *, now: datetime, history: Sequence[Mapping] = (),
+                        path: str | Path | None = None) -> dict | None:
+    """'The essay will take 5 hours', 'make the quiz very important', '#2 is very hard', 'rename #2 to FYP draft'.
+
+    Deadlines are changed by :func:`propose_move_action`. Returns None when the message is not an edit.
+    """
+    _checked_now(now)
+    text = (message or '').strip()
+    if not text or '?' in text or _QUESTION_START.match(text) or _DUE_CUE.search(text) \
+            or re.search(r'\b(than|why|which)\b', text, re.IGNORECASE):
+        return None
+    tasks = list_tasks(path=path)
+    open_tasks = [t for t in tasks if t['status'] != 'Completed']
+    changes: dict = {}
+    subject = text
+    if rename := _RENAME.match(text):
+        subject, new = rename.group('a') or rename.group('c'), (rename.group('b') or rename.group('d'))
+        changes['title'] = new.strip(' "\'“”')[:150]
+    else:
+        verb = _EDIT_VERB.match(text)
+        minutes = _duration_from(_MORE.sub(' ', text))      # "2 more hours" -> 2 hours, added below
+        if minutes and (_TAKES.search(text) or verb):
+            changes['estimated_minutes'] = ('add' if _MORE.search(text) else 'set', minutes)
+        if verb or _STATE_VERB.search(text):
+            if (value := _level(text, _IMPORTANCE_LEVELS)) is not None:
+                changes['importance'] = value
+            if (value := _level(text, _DIFFICULTY_LEVELS)) is not None:
+                changes['difficulty'] = value
+        if not changes:
+            return None
+    task = _find_task(subject, open_tasks) or _find_task(subject, tasks)
+    if task is None and _IT.search(subject):
+        task = task_from_history(history, tasks)
+    if task is None:
+        if rename or _EDIT_VERB.match(text) or _TASK_REF.search(text):
+            return {'action': 'clarify', 'message': 'Which task should I change? Your unfinished tasks:\n'
+                    + _task_list_text(open_tasks) + '\n\nSay for example “Task #N will take 3 hours” or “make task #N '
+                    'very important”. Nothing was changed.' if open_tasks else 'You have no tasks to change.'}
+        return None
+    old, new = {}, {}
+    for field, value in changes.items():
+        if field == 'estimated_minutes':
+            op, minutes = value
+            value = int(task['estimated_minutes']) + minutes if op == 'add' else minutes
+            if not 15 <= value <= 1440:
+                return {'action': 'clarify', 'message': 'The estimated time must be between 15 minutes and 24 hours. '
+                                                        'Nothing was changed.'}
+        if field == 'title' and not value:
+            return {'action': 'clarify', 'message': 'What should the new name be? Nothing was changed.'}
+        if task[field] != value:
+            old[field], new[field] = task[field], value
+    if not new:
+        return {'action': 'clarify', 'message': f"#{task['id']} {task['title']} already has that. Nothing was changed."}
+    planned = sum(int((_iso_date(b['end_at']) - max(_iso_date(b['start_at']), now)).total_seconds() // 60)
+                  for b in list_study_blocks(path=path) if b['task_id'] == task['id'] and _iso_date(b['end_at']) > now)
+    return {'action': 'edit_task', 'task_id': int(task['id']), 'title': task['title'], 'old': old, 'changes': new,
+            'planned_minutes': planned}
+
+
+# ------------------------------------------------------------------------- deleting a task or an event
+_DELETE = re.compile(r'^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:delete|remove|drop|cancel|erase|scrap)\s+'
+                     r'(?P<subj>.+?)\s*[.!]?\s*$', re.IGNORECASE)
+_CALLED_OFF = re.compile(r'^\s*(?:the\s+|my\s+|our\s+)?(?P<subj>.+?)\s+(?:is|was|has been|have been|got|are|were)\s+'
+                         r'(?:cancell?ed|called off|scrapped|removed|dropped)\b', re.IGNORECASE)
+_SUBJ_END = re.compile(r"\s*(?:,|;|\bbecause\b|\bsince\b|\bas it\b|\bit'?s\b|\bit (?:is|was|got)\b|\s-\s).*$",
+                       re.IGNORECASE)
+_EVENT_HINT = re.compile(r'\b(class|classes|lecture|tutorial class|event|shift|work|appointment)\b', re.IGNORECASE)
+
+
+def _brief_event(e: Mapping) -> dict:
+    return {'id': int(e['id']), 'title': e['title'], 'event_type': e['event_type'], 'start_at': e['start_at'],
+            'end_at': e['end_at']}
+
+
+def propose_delete_action(message: str, *, now: datetime, history: Sequence[Mapping] = (),
+                          path: str | Path | None = None) -> dict | None:
+    """'Delete task #3', 'remove the quiz, it's cancelled', 'cancel tomorrow's AI tutorial', 'the quiz is cancelled'."""
+    _checked_now(now)
+    text = (message or '').strip()
+    if not text or '?' in text:
+        return None
+    found = _DELETE.match(text) or _CALLED_OFF.match(text)
+    if not found:
+        return None
+    subj = _SUBJ_END.sub('', found.group('subj')).strip()
+    if not subj or re.fullmatch(r'(?:all|everything|all (?:my|the) (?:tasks|events|classes))', subj, re.IGNORECASE):
+        return {'action': 'clarify', 'message': 'I delete one task or one class at a time. To delete many, tick them '
+                'on **Task Management** or **Fixed Schedule** and press Delete. Nothing was changed.'}
+    tasks = list_tasks(path=path)
+    task = _find_task(subj, tasks)
+    if task is None and _PRONOUN.fullmatch(re.sub(r'^(?:the|my)\s+', '', subj, flags=re.IGNORECASE)):
+        task = task_from_history(history, tasks)
+    upcoming = [e for e in list_events(path=path) if _iso_date(e['end_at']) > now]
+    titles = [{'id': i, 'title': t} for i, t in enumerate(dict.fromkeys(e['title'] for e in upcoming))]
+    named = _find_task(re.sub(r'#\d+', '', subj), titles) if titles and not _TASK_REF.search(subj) else None
+    events = [e for e in upcoming if named and e['title'] == named['title']]
+    if events and (day := _day_in(subj, now)) is not None:
+        events = [e for e in events if _iso_date(e['start_at']).date() == day]
+    elif events and (w := _WEEKDAY_WORD.search(subj)) and not re.search(r'\b(all|every)\b', subj, re.IGNORECASE):
+        target = WEEKDAYS[w.group(1).lower()]
+        events = [next(e for e in events if _iso_date(e['start_at']).weekday() == target)] \
+            if any(_iso_date(e['start_at']).weekday() == target for e in events) else []
+    if task is not None and events and not (_EVENT_HINT.search(subj) or _day_in(subj, now)):
+        return {'action': 'clarify', 'message': (
+            f"Do you mean task #{task['id']} “{task['title']}” or your “{events[0]['title']}” on "
+            f"{_iso_date(events[0]['start_at']):%a %d %b}? Say “delete task #{task['id']}” or “cancel "
+            f"{events[0]['title']} on {_iso_date(events[0]['start_at']):%A}”. Nothing was changed.")}
+    if events:
+        if len(events) > 1 and not re.search(r'\b(all|every|whole)\b', subj, re.IGNORECASE):
+            first = events[0]
+            return {'action': 'clarify', 'message': (
+                f"“{first['title']}” is on {len(events)} upcoming dates (next: "
+                f"{_iso_date(first['start_at']):%a %d %b, %I:%M %p}). Say “cancel {first['title']} on "
+                f"{_iso_date(first['start_at']):%A %d %b}” for one date or “delete all {first['title']}” for all of "
+                'them. Nothing was changed.')}
+        return {'action': 'delete_events', 'title': events[0]['title'],
+                'events': [_brief_event(e) for e in events[:200]]}
+    if task is not None:
+        sessions = sum(1 for b in list_study_blocks(path=path) if b['task_id'] == task['id'])
+        return {'action': 'delete_task', 'task_id': int(task['id']), 'title': task['title'],
+                'deadline': task['deadline'], 'status': task['status'], 'sessions': sessions}
+    if _DELETE.match(text):
+        open_tasks = [t for t in tasks if t['status'] != 'Completed']
+        return {'action': 'clarify', 'message': f'I could not find a task or class called “{subj}”. '
+                + ('Your unfinished tasks:\n' + _task_list_text(open_tasks) + '\n\n' if open_tasks else '')
+                + 'Say for example “delete task #N”. Nothing was changed.'}
+    return None
+
+
+# ------------------------------------------------------------------------------------------------- undo
+_UNDO = re.compile(r"^\s*(?:please\s+)?(?:undo|revert|reverse)\b(?:\s+(?:that|it|this|the last change|my last change"
+                   r"|last change|the change))?\s*[.!]?\s*$|^\s*take (?:that|it) back\s*[.!]?\s*$", re.IGNORECASE)
+
+
+def propose_undo(message: str, last_change: Mapping | None) -> dict | None:
+    if not _UNDO.match(message or ''):
+        return None
+    if not last_change:
+        return {'action': 'clarify', 'message': 'There is no change from this chat to undo. I can undo the last '
+                'change you confirmed here; changes made on other pages are undone on those pages.'}
+    return {'action': 'undo', 'label': last_change['label'], 'change': last_change}
+
+
+# ---------------------------------------------------------------------------- follow-up question buttons
+FOLLOW_UPS = {
+    'deadlines': ('What should I prioritise first?', 'Suggest a study plan for this week', 'I finished a task'),
+    'priority': ('Help me plan my day', 'Can I finish all my tasks in time?', 'When am I free this week?'),
+    'today_plan': ('When am I free today?', 'What is due this week?', 'Plan tomorrow'),
+    'schedule_suggestion': ('Can I finish all my tasks in time?', 'When am I busy this week?', 'Help me plan my day'),
+    'classes': ('When am I free this week?', 'Suggest a study plan for this week', 'What is due this week?'),
+    'free_time': ('Suggest a study plan for this week', 'Help me plan my day', 'When am I busy this week?'),
+    'feasibility': ('Suggest a study plan for this week', 'What should I prioritise first?', 'When am I free this week?'),
+    'cannot_finish': ('Plan tomorrow', 'What should I prioritise first?', 'When am I free this week?'),
+    'workload': ('Help me plan my day', 'When am I free this week?', 'What is due this week?'),
+    'task_lookup': ('What should I prioritise first?', 'I finished it', 'Suggest a study plan for this week'),
+    'sessions': ('I finished my study session', 'When am I free this week?', 'Help me plan my day'),
+    'overview': ('What should I prioritise first?', 'What is due this week?', 'Help me plan my day'),
+    'reminders': ('What is due this week?', 'Help me plan my day'),
+    'preferences': ('When am I free this week?', 'Suggest a study plan for this week'),
+}
+AFTER_CHANGE = {
+    'add_events': ('When am I busy this week?', 'Suggest a study plan for this week', 'Undo the last change'),
+    'save_blocks': ('Help me plan my day', 'When am I free this week?', 'Undo the last change'),
+}
+_DEFAULT_FOLLOW_UPS = ('What is due this week?', 'Help me plan my day', 'When am I free this week?')
+
+
+def follow_ups(intent: str, mode: str, question: str = '') -> list[str]:
+    """Up to three next questions to offer as buttons after an answer (version 1.8). None while the chatbot
+    waits for a confirmation or for missing details."""
+    if mode in ('confirmation', 'clarify', 'error'):
+        return []
+    options = FOLLOW_UPS.get(intent, _DEFAULT_FOLLOW_UPS)
+    asked = (question or '').strip().lower().rstrip('?.!')
+    return [o for o in options if o.lower().rstrip('?') != asked][:3]
+
+
+def after_change_follow_ups(action: str) -> list[str]:
+    return list(AFTER_CHANGE.get(action, ('Suggest a study plan for this week', 'What is due this week?', 'Undo the last change')))
+
+
 def answer_question(question: str, *, now: datetime, path: str | Path | None = None,
                     history: Sequence[Mapping] = (), api_key: str = '',
                     consent: bool = False, model: str = DEFAULT_MODEL,
                     base_url: str = DEFAULT_BASE_URL, transport: Callable | None = None,
-                    log: bool = True) -> dict:
+                    log: bool = True, last_change: Mapping | None = None) -> dict:
     """Single orchestration entry point. No remote call unless consent AND a key
     (or a local endpoint). Recognised change requests return a pending proposal that
-    is executed only when the UI calls :func:`confirm_action`.
+    is executed only when the UI calls :func:`confirm_action` (or :func:`apply_action`).
+    ``last_change`` is the undo record of the last change confirmed in this chat (version 1.8).
     """
     if not isinstance(question, str) or not 1 <= len(question.strip()) <= MAX_QUESTION:
         raise ValueError(f'Question must contain 1–{MAX_QUESTION} characters.')
@@ -1601,10 +2457,15 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
     started = perf_counter()
     proposal, source = None, 'create_task'
     for source, propose in (
+            ('undo', lambda: propose_undo(question, last_change)),
             ('set_status', lambda: propose_status_action(question, path=path)),
+            ('study_session', lambda: propose_session_action(question, now=now, path=path)),   # version 1.8
+            ('add_events', lambda: propose_event_action(question, now=now, path=path)),        # version 1.8
             ('set_status', lambda: propose_done_by_name(question, history=history, path=path)),
             ('create_task', lambda: propose_create_action(question, now=now, path=path)),
             ('update_deadline', lambda: propose_move_action(question, now=now, history=history, path=path)),
+            ('delete', lambda: propose_delete_action(question, now=now, history=history, path=path)),  # 1.8
+            ('edit_task', lambda: propose_edit_action(question, now=now, history=history, path=path)),  # 1.8
             ('new_commitment', lambda: propose_from_statement(question, now=now, path=path))):
         if (proposal := propose()) is not None:
             break
@@ -1624,7 +2485,7 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
     model_intent = first or model_intent
     task_hint = slot_values(understood).get('TASK', '') if sure else ''
     reading = english_dates(question) if sure else question
-    if proposal and proposal['action'] in ('set_status', 'create_task', 'update_deadline'):
+    if proposal and proposal['action'] != 'clarify':
         result = {'mode': 'confirmation', 'intent': proposal['action'],
                   'text': _confirmation_text(proposal), 'proposal': proposal}
     elif proposal:
@@ -1653,6 +2514,7 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
                 result['proposal'] = offer
                 result['text'] += (f"\n\nPress **Save these {offer['count']} block(s)** below to add them to your "
                                    'schedule, or keep chatting to skip.')
+    result['follow_ups'] = follow_ups(result['intent'], result['mode'], question)
     result['understood_by'] = 'language model' if by_model else 'rules'
     if understood:
         result['nlu'] = {'intent': understood['intent'], 'confidence': understood['confidence'], 'used': sure}

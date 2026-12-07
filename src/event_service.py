@@ -74,3 +74,45 @@ def delete_event(event_id: int, *, path: str | Path | None = None) -> None:
     with db_connection(path) as conn:
         if conn.execute('DELETE FROM fixed_events WHERE id=?',(event_id,)).rowcount == 0:
             raise LookupError('Event not found.')
+
+
+def find_conflict(start_at: datetime, end_at: datetime, *, path: str | Path | None = None) -> str | None:
+    """Version 1.8: what this period clashes with (read only), or None."""
+    with db_connection(path) as conn:
+        try:
+            _check_conflicts(conn, start_at, end_at)
+        except ValueError as exc:
+            return str(exc)
+    return None
+
+
+def create_events(events: list[dict], *, path: str | Path | None = None) -> list[int]:
+    """Version 1.8: add several fixed events in one transaction (all or nothing), e.g. a weekly class added from
+    the chatbot. Each item has title, event_type, start_at and end_at (datetimes)."""
+    if not events:
+        raise ValueError('There is no event to add.')
+    for e in events:
+        _validate(e['title'], e['event_type'], e['start_at'], e['end_at'])
+    ids = []
+    with db_connection(path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        for e in events:
+            _check_conflicts(conn, e['start_at'], e['end_at'])
+            cursor = conn.execute('INSERT INTO fixed_events (title,event_type,start_at,end_at) VALUES (?,?,?,?)',
+                                  (e['title'].strip(), e['event_type'], e['start_at'].isoformat(timespec='minutes'),
+                                   e['end_at'].isoformat(timespec='minutes')))
+            ids.append(int(cursor.lastrowid))
+    return ids
+
+
+def delete_events(event_ids: list[int], *, path: str | Path | None = None) -> int:
+    """Version 1.8: delete several fixed events in one transaction (all or nothing)."""
+    ids = list(dict.fromkeys(event_ids))
+    if not ids or not all(type(i) is int for i in ids):
+        raise ValueError('Choose at least one event to delete.')
+    with db_connection(path) as conn:
+        marks = ','.join('?' * len(ids))
+        if conn.execute(f'SELECT COUNT(*) FROM fixed_events WHERE id IN ({marks})', ids).fetchone()[0] != len(ids):
+            raise LookupError('An event was already deleted. Please ask again.')
+        conn.execute(f'DELETE FROM fixed_events WHERE id IN ({marks})', ids)
+    return len(ids)

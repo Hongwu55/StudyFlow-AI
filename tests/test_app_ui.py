@@ -106,6 +106,25 @@ def test_chatbot_answers_from_data_and_confirms_changes(ui_db):
     assert '✅' in chat_texts(app)[-1]
 
 
+def test_chat_follow_up_buttons_and_undo(ui_db):
+    """Version 1.8: buttons for the next question, and undo of the last confirmed chat change."""
+    seed(path=ui_db)
+    app = start('💬 AI Chatbot')
+    app.chat_input[0].set_value('What is due this week?').run()
+    assert not app.exception
+    button(app, 'What should I prioritise first?').click().run()           # a follow-up button
+    assert 'priorit' in chat_texts(app)[-1].lower()
+    before = len(list_tasks(path=ui_db))
+    app.chat_input[0].set_value('Add task UI undo task due Friday 5pm').run()
+    button(app, 'Confirm change').click().run()
+    assert len(list_tasks(path=ui_db)) == before + 1
+    button(app, 'Undo the last change').click().run()
+    assert any(w.value.startswith('Pending confirmation: undo adding task') for w in app.warning)
+    button(app, 'Undo it').click().run()
+    assert not app.exception and len(list_tasks(path=ui_db)) == before
+    assert chat_texts(app)[-1].startswith('✅ Undone: adding task “UI undo task”')
+
+
 def test_reminders_are_synchronised_on_start(ui_db):
     seed(path=ui_db)
     start('🔔 Reminder Centre')

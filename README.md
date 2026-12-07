@@ -71,12 +71,14 @@ Try: `What should I prioritise first?` · `What is due this week?` · `How much 
 `Move task #2 to Friday 5pm` · `I cannot complete my task today` · `Show me this week's schedule` ·
 `When am I busy?` · `When am I free tomorrow?` · `Plan tomorrow` · `What is due next week?`.
 
-Changes are never applied directly: the chatbot shows a proposal and the student clicks **Confirm change** or **Cancel**.
+Changes by chatting (version 1.8): `I have AI tutorial every Tuesday 2-4pm` · `dentist tomorrow 3-4pm` · `cancel tomorrow's AI tutorial` · `I finished tonight's session` · `skip my 8pm session` · `move my Essay session to 9pm` · `I studied 1 hour on the lab report` · `the essay will take 5 hours` · `make the quiz very important` · `rename #2 to FYP draft` · `delete task #3` · `undo`.
+
+Changes are never applied directly: the chatbot shows a proposal and the student clicks **Confirm change** or **Cancel**. The last confirmed change can be undone (`undo` or the **Undo the last change** button). After each answer, buttons offer the next questions that fit it.
 
 ## 3. Tests and evidence
 
 ```powershell
-python -m pytest -q                       # 467 automated tests (unit, integration, UI via Streamlit AppTest)
+python -m pytest -q                       # 501 automated tests (unit, integration, UI via Streamlit AppTest)
 python -m evaluation.run_all              # regenerates all Chapter 4 evidence in docs/evidence/ (about 3–4 min)
 python -m evaluation.ai_scenarios         # AI feature evaluation only
 python -m evaluation.verification         # functional / integration / non-functional test tables only
@@ -109,7 +111,8 @@ src/                       service layer (no Streamlit imports)
   priority_service.py      FR2 explainable priority scoring
   scheduling_service.py    FR4 constraint-based planner (priority / EDF / auto)
   reminder_service.py      FR3 adaptive reminders
-  chatbot_service.py       FR5 offline NLU, task creation parser, live LLM client
+  chatbot_service.py       FR5 offline NLU, change requests (tasks, classes, sessions), live LLM client
+  undo_service.py          undo of the last change confirmed in the chat
   calendar_service.py      FR6 weekly calendar and daily agenda
   insights_service.py      productivity and effectiveness indicators
   event_service.py, preference_service.py, data_service.py, security.py, evaluation_service.py

@@ -500,3 +500,33 @@ def delete_study_block(block_id: int, *, now: datetime | None = None,
         if old is None or conn.execute('DELETE FROM study_blocks WHERE id=?', (block_id,)).rowcount == 0:
             raise LookupError('Scheduled block not found.')
         log_activity(conn, 'block_deleted', task_id=int(old['task_id']), occurred_at=now)
+
+
+def check_block_move(block_id: int, *, start_at: datetime, end_at: datetime, now: datetime,
+                     path: str | Path | None = None) -> None:
+    """Version 1.8: raise ValueError if a saved session cannot move there (the same checks as moving it; read only)."""
+    with db_connection(path) as conn:
+        old = conn.execute('SELECT * FROM study_blocks WHERE id=?', (block_id,)).fetchone()
+        if old is None:
+            raise LookupError('Scheduled block not found.')
+        _validated_candidates(conn, [{'task_id': old['task_id'], 'start_at': start_at, 'end_at': end_at}],
+                              _dt(now), exclude_id=block_id)
+
+
+def log_study_time(task_id: int, minutes: int, *, now: datetime, path: str | Path | None = None) -> int:
+    """Version 1.8: record study done outside a saved session ("I studied 1 hour on the essay") as a finished
+    session that ends now, so the planner counts it as studied. Returns the new session id."""
+    now = checked_local(now)
+    if type(minutes) is not int or not 5 <= minutes <= 720:
+        raise ValueError('Study time must be between 5 minutes and 12 hours.')
+    start = now - timedelta(minutes=minutes)
+    with db_connection(path) as conn:
+        row = conn.execute('SELECT status FROM tasks WHERE id=?', (task_id,)).fetchone()
+        if row is None:
+            raise LookupError('Task does not exist.')
+        cursor = conn.execute('INSERT INTO study_blocks(task_id,start_at,end_at,created_at,completed_at) '
+                              'VALUES(?,?,?,?,?)', (task_id, start.isoformat(timespec='minutes'),
+                                                    now.isoformat(timespec='minutes'), utc_stamp(now),
+                                                    utc_stamp(now)))
+        log_activity(conn, 'block_completed', task_id=task_id, occurred_at=now, detail={'logged_minutes': minutes})
+        return int(cursor.lastrowid)
