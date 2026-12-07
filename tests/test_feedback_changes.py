@@ -170,11 +170,14 @@ def test_task_page_stays_on_manage_view_and_deletes_several_tasks(tmp_path, monk
     open_page(app, '✅ Task Management')
     view = next(r for r in app.radio if r.key == 'task_view')
     view.set_value(view.options[1]).run()
-    picker = next(m for m in app.multiselect if m.key.startswith('delete_pick'))
-    picker.set_value([o for o in picker.options if 'Essay' in o or 'Quiz' in o]).run()
-    next(c for c in app.checkbox if c.key.startswith('delete_confirm')).check().run()
-    next(b for b in app.button if b.label == 'Delete 2 task(s)').click().run()
+    # Version 1.6: tick the rows, then confirm in the pop-up (more cases in tests/test_delete_confirm.py)
+    table = next(d for d in app.dataframe if d.key and d.key.startswith('task_table_'))
+    app.session_state[table.key] = {'selection': {'rows': [i for i, t in enumerate(table.value['Task'])
+                                                           if t in ('Essay', 'Quiz revision')], 'columns': []}}
+    app.run()
+    next(b for b in app.button if b.label == '🗑️ Delete 2 selected task(s)').click().run()
+    next(b for b in app.button if b.label == '🗑️ Yes, delete').click().run()
     assert not app.exception, [e.value for e in app.exception]
     assert [t['title'] for t in list_tasks(path=db)] == ['Lab report']
     assert next(r for r in app.radio if r.key == 'task_view').value == view.options[1]
-    assert any('2 task(s) deleted' in s.value for s in app.success)
+    assert any('2 tasks deleted' in s.value for s in app.success)

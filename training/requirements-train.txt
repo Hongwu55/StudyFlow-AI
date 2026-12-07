@@ -1,0 +1,16 @@
+# Packages for TRAINING the chatbot language model (HPC or your own GPU). Not needed by the Streamlit app.
+#
+# Install PyTorch FIRST, built for the cluster's CUDA version (training/hpc/setup_env.sh does this), e.g.
+#   pip install "torch>=2.3" --index-url https://download.pytorch.org/whl/cu121
+# then:
+#   pip install -r training/requirements-train.txt
+transformers>=4.44,<5      # model + tokenizer loading (the 4.x API these scripts use)
+tokenizers>=0.19           # fast tokenizers (character offsets for slot labels)
+sentencepiece>=0.2         # needed by XLM-R / DeBERTa-v2 tokenizers
+protobuf>=4
+huggingface_hub>=0.24      # pre-downloading backbones on the login node
+safetensors>=0.4
+numpy>=1.24
+onnx>=1.16                 # export for the app
+onnxruntime>=1.18          # int8 quantisation + checking the exported model
+tzdata>=2024.1             # Malaysian time zone for scoring the current rule-based chatbot (evaluate --baseline)

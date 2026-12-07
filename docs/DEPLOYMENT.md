@@ -45,6 +45,10 @@ The website runs the entry point `deploy/streamlit_app.py`, which switches on pu
   "wake up" button, and the app starts again within a minute. Open it yourself shortly before a session.
 - The hosting gives about 1 GB of memory, enough for 10–20 people at the same time. The Evaluation Centre's
   "Run all AI scenarios" button is the heaviest action, so the test tasks do not use it.
+- Since version 1.7 the chatbot's language model is downloaded on the first visit after a restart (141 MB from the
+  GitHub release named in `models/studyflow-nlu.json`, SHA-256 checked; this needs the release to exist) and then
+  takes about 0.5 GB of memory, shared by all visitors. The rules answer until it has loaded. If the app runs out of
+  memory, add `STUDYFLOW_NLU = "off"` to **Secrets**: the chatbot then works with its rules only, as before 1.7.
 - Restarting, rebooting or updating the app (and the app going to sleep) clears the visitor databases on the
   server. Since version 1.4 the app keeps a compressed copy of each visitor's data in their own browser
   (`localStorage`, `src/browser_backup.py`) and restores it when the server no longer has it, so deleted records

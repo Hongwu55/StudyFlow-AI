@@ -1,5 +1,10 @@
 # Training a StudyFlow-specific language model for the AI Chatbot
 
+> **Update (6 December 2026):** the training kit is now built. It is in [`training/`](../training/README.md)
+> (step-by-step guide for Sunway HPC, Malaysian-style training data, Slurm scripts, evaluation and ONNX export).
+> It uses a finer label set than this file: 23 intents and 6 slot types, listed in `src/nlu_labels.py`.
+> Where the two differ, follow `training/README.md`.
+
 This guide says what to prepare and what to do to replace the chatbot's fixed rules with a trained model that
 understands natural language and is tied to StudyFlow AI's features. Everything listed under "you" needs your
 decision, your accounts or real people. The coding steps can be done together in this repository.

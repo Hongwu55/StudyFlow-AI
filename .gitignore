@@ -26,3 +26,19 @@ Thumbs.db
 
 # Local tooling
 .claude/
+
+# Chatbot model training (training/README.md): environments, downloaded models, results and private test data
+training/.venv/
+training/.setup.lock
+training/hf_cache/
+training/outputs/
+training/data/private/
+training/data/generated/*.jsonl
+
+# Upload zip for the Sunway HPC (training/hpc/make_upload_zip.py)
+dist/
+
+# Version 1.7: the language model (downloaded on first use; ~200 MB, over GitHub's file limit) and result folders
+models/studyflow-nlu/
+studyflow_results*/
+*.onnx

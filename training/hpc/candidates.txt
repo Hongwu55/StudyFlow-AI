@@ -1,0 +1,12 @@
+# Backbones to compare. One per line:  model_id  learning_rate  batch_size
+# Every model is trained with every seed in SEEDS (config.env), so 4 models x 3 seeds = 12 GPU jobs.
+# ~int8 size = what the app would load on Streamlit Cloud (limit set by MAX_INT8_MB in config.env).
+#
+# multilingual MiniLM (English + Malay, 118M params, 118-182 MB int8) - small and fast, the likely winner for the app
+sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2   5e-5   32
+# multilingual DistilBERT (134M params, ~135 MB int8)
+distilbert/distilbert-base-multilingual-cased                 5e-5   32
+# DeBERTa-v2 pretrained on Malaysian text by Mesolitica (Malay + Manglish aware)
+mesolitica/malaysian-debertav2-base                           3e-5   32
+# XLM-RoBERTa base (278M params, ~280 MB int8): too big for the free app server, trained as an upper-bound reference
+FacebookAI/xlm-roberta-base                                   3e-5   32

@@ -53,7 +53,14 @@ python -m streamlit run app.py
 ```
 
 Live mode is used only when a key (or local endpoint) is set **and** the consent box on the chatbot page is ticked.
-Without them the chatbot runs in its offline mode: deterministic natural-language rules grounded on your data, labelled "not an LLM".
+Without them the chatbot runs in its offline mode, labelled "not an LLM": every answer is computed from your data.
+Since version 1.7 a small language model trained on the Sunway HPC (multilingual MiniLM, 182 MB, see
+[training/README.md](training/README.md)) first reads each message, so Malay and Manglish such as
+`tolong add Accounting quiz due esok 8 malam` work too. It only finds the intent and the details (task, date,
+duration, ...); the answer and any change still come from the app's own code and need **Confirm change**. When the
+model is less than 50% sure, missing or switched off (`STUDYFLOW_NLU=off`), the rules answer as before. On first use
+the app downloads it (141 MB, SHA-256 checked) from the GitHub release named in `models/studyflow-nlu.json`; it needs
+`onnxruntime`, which has no wheel for Python 3.15 yet, so there the rules answer.
 
 ## 2. Using the chatbot
 
@@ -68,7 +75,7 @@ Changes are never applied directly: the chatbot shows a proposal and the student
 ## 3. Tests and evidence
 
 ```powershell
-python -m pytest -q                       # 400 automated tests (unit, integration, UI via Streamlit AppTest)
+python -m pytest -q                       # 446 automated tests (unit, integration, UI via Streamlit AppTest)
 python -m evaluation.run_all              # regenerates all Chapter 4 evidence in docs/evidence/ (about 3–4 min)
 python -m evaluation.ai_scenarios         # AI feature evaluation only
 python -m evaluation.verification         # functional / integration / non-functional test tables only
@@ -105,6 +112,10 @@ src/                       service layer (no Streamlit imports)
   calendar_service.py      FR6 weekly calendar and daily agenda
   insights_service.py      productivity and effectiveness indicators
   event_service.py, preference_service.py, data_service.py, security.py, evaluation_service.py
+  nlu_labels.py, nlu_model.py   label set and ONNX runtime of the chatbot language model
+  nlu_service.py           loads/downloads the model for the chatbot; Malay dates -> English for the date parser
+models/studyflow-nlu.json  download address and SHA-256 of the trained model (a GitHub release asset)
+training/                  training kit for the chatbot language model (Sunway HPC): see training/README.md
 evaluation/                reproducible evaluation (AI scenarios, verification catalogue, benchmark, survey analysis)
 tests/                     pytest suite
 docs/                      architecture, algorithms, test plan, demo script, user-evaluation guide, deployment,
@@ -115,5 +126,5 @@ docs/                      architecture, algorithms, test plan, demo script, use
 
 Single-user local prototype; reminders appear only while the app is open (no phone/OS push notifications);
 the planner is a greedy heuristic, not a globally optimal optimiser; priority weights are design values, not learned
-from data; the offline chatbot understands supported phrasings only; live LLM answers depend on the provider and
+from data; the offline chatbot understands supported phrasings only, and its language model was trained on synthetic messages (72.5% intent accuracy on held-out synthetic tests, not yet measured on real students' messages); live LLM answers depend on the provider and
 must be checked by the student. See `docs/DESIGN_DECISIONS.md`.

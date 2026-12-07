@@ -1,0 +1,111 @@
+# Hand-written challenge set (developer-written, synthetic): phrasings deliberately different from the templates.
+# Used only for testing, never for training (generate_data.py removes these texts from the training data).
+# Format: intent<TAB>message with slots marked as [text](LABEL). Labels: TASK TASK_REF WHEN DURATION IMPORTANCE DIFFICULTY
+# This is NOT real-user data. Real student messages go in data/private/real_user_messages.csv (see README.md).
+create_task	eh can help me jot down [Corporate Finance case study](TASK) due [Thurs 11.59pm](WHEN)
+create_task	pls put [MKT3014 pitch deck](TASK) in, need to submit by [next Wed 9am](WHEN), [very important](IMPORTANCE) one
+create_task	add another one: [Thermodynamics tutorial 4](TASK), [this Fri](WHEN) lah
+create_task	tolong masukkan [laporan Hubungan Etnik](TASK) hantar [Jumaat 5 petang](WHEN)
+create_task	i wan to add [web dev assignment 2](TASK) due [28/12](WHEN), [3 hours](DURATION) and [quite hard](DIFFICULTY)
+create_task	can add [past year 2023 paper](TASK) for [Sunday](WHEN) ah, around [2 hrs](DURATION)
+create_task	record [psych reflective journal](TASK) due [15 Disember](WHEN) pls
+create_task	add [OOP coding exercise](TASK) [tmr 10am](WHEN), [easy](DIFFICULTY) one
+new_commitment	wah lecturer just dropped a [surprise quiz](TASK) for [next Tuesday](WHEN)
+new_commitment	fyi we got [Business Law presentation](TASK) on [12/1](WHEN)
+new_commitment	[this Sat](WHEN) got [badminton training](TASK) the whole morning
+new_commitment	so apparently there's [Accounting midterm](TASK) [lusa](WHEN) 😭
+new_commitment	i have 3 [assignments](TASK) due [next week](WHEN) bro
+new_commitment	[minggu depan](WHEN) ada [ujian Calculus](TASK)
+update_deadline	good news, [Stats assignment](TASK) extended until [next Fri](WHEN)
+update_deadline	sir say [Data Structures lab report](TASK) can pass up [Monday](WHEN) instead
+update_deadline	pls push [#7](TASK_REF) to [26 Dec 5pm](WHEN)
+update_deadline	the [EAP essay](TASK) deadline moved to [Isnin depan 9 pagi](WHEN)
+update_deadline	can shift [task 12](TASK_REF) to [tmrw](WHEN)
+mark_done	finally settled the [Microeconomics tutorial](TASK) liao
+mark_done	[#3](TASK_REF) siap dy
+mark_done	ok i passed up [FYP chapter 2](TASK) just now
+mark_done	tick [number 5](TASK_REF) pls, done already
+mark_done	submitted [BMK presentation slides](TASK) yesterday
+mark_not_started	wait [#9](TASK_REF) actually not done, i clicked wrongly
+mark_not_started	alamak [Circuit Theory lab](TASK) belum start, pls undo
+mark_not_started	put [task 4](TASK_REF) back to not started
+save_blocks	the plan looks ok, save lah
+save_blocks	ok boleh, put those blocks in
+save_blocks	yes add the suggested sessions to my calendar
+deadlines	what's coming up [this week](WHEN) ah
+deadlines	got anything need to hand in [tmr](WHEN)?
+deadlines	list everything i haven't submitted
+deadlines	which ones are late already
+deadlines	[minggu ni](WHEN) ada apa nak submit
+deadlines	any test [before finals](WHEN)?
+task_lookup	[Business Statistics assignment](TASK) when due ah
+task_lookup	how many hours i estimated for [FYP proposal](TASK)?
+task_lookup	bila deadline [TITAS quiz](TASK)
+task_lookup	is [#6](TASK_REF) done or still pending
+task_lookup	what's the due date of [Event Management report](TASK)
+priority	between [Calculus quiz](TASK) and [HRM essay](TASK) which to settle first
+priority	so many things, start from where ah
+priority	why [Marketing report](TASK) on top one
+priority	which one most urgent now
+priority	nak siapkan mana satu dulu
+schedule_suggestion	can arrange my study time for [next week](WHEN)
+schedule_suggestion	when should i revise for [Organisational Behaviour finals](TASK)
+schedule_suggestion	make a revision timetable for [study week](WHEN) pls
+schedule_suggestion	plan when to do [Database Systems project](TASK) for me
+today_plan	[tonight](WHEN) should study what
+today_plan	what's my plan for [today](WHEN)
+today_plan	[hari ni](WHEN) patut buat apa dulu
+today_plan	give me [today](WHEN)'s agenda
+classes	[tmr](WHEN) what time my class start
+classes	[Wednesday](WHEN) any lecture?
+classes	what's on [this Friday](WHEN) besides classes
+classes	[esok](WHEN) busy tak
+classes	what lab do i have [this week](WHEN)
+free_time	got any free slot [Thursday](WHEN) afternoon
+free_time	[this weekend](WHEN) i free or not
+free_time	how packed is my [next week](WHEN)
+free_time	bila ada masa lapang [minggu ni](WHEN)
+feasibility	can finish [Financial Accounting assignment](TASK) before [Friday](WHEN) or not
+feasibility	sempat tak nak siapkan semua by [next Mon](WHEN)
+feasibility	will [FYP report](TASK) be done on time
+feasibility	enough time to do [Actuarial Mathematics tutorial](TASK) [this week](WHEN)?
+workload	how much should i study a day for finals
+workload	how many hours per day is enough
+workload	[2 hours](DURATION) a day for [Calculus quiz](TASK) enough or not
+workload	berapa lama nak study untuk [Microeconomics midterm](TASK)
+cannot_finish	i don't think i can finish [Software Engineering report](TASK) [tonight](WHEN)
+cannot_finish	skipped yesterday study session, was too tired
+cannot_finish	tak sempat siapkan [lab report](TASK) la 😩
+cannot_finish	got mc so missed my revision
+cannot_finish	behind schedule for [Chemistry practical](TASK)
+reminders	got any alerts for me
+reminders	how come i got reminder for [Stats quiz](TASK)
+reminders	can snooze the reminder ah
+reminders	what notifications coming [tmr](WHEN)
+preferences	i study best at night, can change
+preferences	set my break to [10 minutes](DURATION)
+preferences	what time window you plan my study
+preferences	don't plan more than [3 hours](DURATION) a day
+sessions	when's my next revision slot
+sessions	show the study blocks i saved
+sessions	got study session [tonight](WHEN) ah
+sessions	did i schedule any time for [Web Development project](TASK)
+overview	how's my progress so far
+overview	am i doing ok [this sem](WHEN)
+overview	give me a quick summary
+overview	how many done already
+help	how to use this ah
+help	what kind of questions can i ask
+help	tolong ajar cara guna
+help	what can this bot do
+small_talk	hello there
+small_talk	tqvm!
+small_talk	ok noted bro
+small_talk	morning!
+small_talk	terima kasih banyak
+out_of_scope	which mamak open 24 hours near Sunway
+out_of_scope	can you do my [Pengajian Malaysia essay](TASK) for me
+out_of_scope	what's 15% of RM200
+out_of_scope	how to renew my student visa
+out_of_scope	is the LRT running late [today](WHEN)
+out_of_scope	explain what is supply and demand

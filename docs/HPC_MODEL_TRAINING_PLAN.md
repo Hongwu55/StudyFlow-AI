@@ -1,5 +1,10 @@
 # Plan: training an AI model once HPC access is granted
 
+> **Update (6 December 2026):** the training kit is now built. It is in [`training/`](../training/README.md)
+> (step-by-step guide for Sunway HPC, Malaysian-style training data, Slurm scripts, evaluation and ONNX export).
+> It uses a finer label set than this file: 23 intents and 6 slot types, listed in `src/nlu_labels.py`.
+> Where the two differ, follow `training/README.md`.
+
 StudyFlow AI does not use a trained model today. Prioritisation, scheduling and reminders are explainable
 rules and algorithms, and the offline chatbot recognises questions with hand-written patterns
 (`INTENT_RULES` and `classify_intent` in `src/chatbot_service.py`). The report lists this as a limitation

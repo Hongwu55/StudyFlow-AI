@@ -1,0 +1,23 @@
+{
+  "version": "nlu-v1",
+  "url": "https://github.com/Hongwu55/StudyFlow-AI/releases/download/nlu-v1/studyflow-nlu.zip",
+  "sha256": "1ce25b63a68479ecccdd8080d9f9c0163b31c8b2033517038fbd7248d10c9a01",
+  "bytes": 141068875,
+  "backbone": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+  "compression": "int8-embeddings-only",
+  "model_sha256": "0cc7520efccfe87e9dde4e2fcd879df8cada31777e816d5654631e4540bd5209",
+  "scores": {
+    "test": {
+      "intent_accuracy": 0.7254,
+      "intent_macro_f1": 0.6968,
+      "slot_f1": 0.9562,
+      "frame_accuracy": 0.7109
+    },
+    "challenge": {
+      "intent_accuracy": 0.8318,
+      "intent_macro_f1": 0.8266,
+      "slot_f1": 0.9159,
+      "frame_accuracy": 0.7664
+    }
+  }
+}

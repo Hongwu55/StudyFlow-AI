@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "splits": {
+    "train": {
+      "examples": 8280,
+      "per_intent": {
+        "cannot_finish": 360,
+        "classes": 360,
+        "create_task": 360,
+        "deadlines": 360,
+        "feasibility": 360,
+        "free_time": 360,
+        "help": 360,
+        "mark_done": 360,
+        "mark_not_started": 360,
+        "new_commitment": 360,
+        "out_of_scope": 360,
+        "overview": 360,
+        "preferences": 360,
+        "priority": 360,
+        "reminders": 360,
+        "save_blocks": 360,
+        "schedule_suggestion": 360,
+        "sessions": 360,
+        "small_talk": 360,
+        "task_lookup": 360,
+        "today_plan": 360,
+        "update_deadline": 360,
+        "workload": 360
+      },
+      "slots": {
+        "DIFFICULTY": 143,
+        "DURATION": 176,
+        "IMPORTANCE": 80,
+        "TASK": 3381,
+        "TASK_REF": 294,
+        "WHEN": 3095
+      },
+      "with_malay_words_pct": 25.4,
+      "with_manglish_particles_pct": 21.5,
+      "mean_words": 6.8
+    },
+    "valid": {
+      "examples": 920,
+      "per_intent": {
+        "cannot_finish": 40,
+        "classes": 40,
+        "create_task": 40,
+        "deadlines": 40,
+        "feasibility": 40,
+        "free_time": 40,
+        "help": 40,
+        "mark_done": 40,
+        "mark_not_started": 40,
+        "new_commitment": 40,
+        "out_of_scope": 40,
+        "overview": 40,
+        "preferences": 40,
+        "priority": 40,
+        "reminders": 40,
+        "save_blocks": 40,
+        "schedule_suggestion": 40,
+        "sessions": 40,
+        "small_talk": 40,
+        "task_lookup": 40,
+        "today_plan": 40,
+        "update_deadline": 40,
+        "workload": 40
+      },
+      "slots": {
+        "DIFFICULTY": 10,
+        "DURATION": 8,
+        "IMPORTANCE": 23,
+        "TASK": 332,
+        "TASK_REF": 84,
+        "WHEN": 339
+      },
+      "with_malay_words_pct": 30.4,
+      "with_manglish_particles_pct": 20.0,
+      "mean_words": 6.8
+    },
+    "test": {
+      "examples": 1380,
+      "per_intent": {
+        "cannot_finish": 60,
+        "classes": 60,
+        "create_task": 60,
+        "deadlines": 60,
+        "feasibility": 60,
+        "free_time": 60,
+        "help": 60,
+        "mark_done": 60,
+        "mark_not_started": 60,
+        "new_commitment": 60,
+        "out_of_scope": 60,
+        "overview": 60,
+        "preferences": 60,
+        "priority": 60,
+        "reminders": 60,
+        "save_blocks": 60,
+        "schedule_suggestion": 60,
+        "sessions": 60,
+        "small_talk": 60,
+        "task_lookup": 60,
+        "today_plan": 60,
+        "update_deadline": 60,
+        "workload": 60
+      },
+      "slots": {
+        "DURATION": 128,
+        "IMPORTANCE": 15,
+        "TASK": 618,
+        "TASK_REF": 80,
+        "WHEN": 486
+      },
+      "with_malay_words_pct": 18.6,
+      "with_manglish_particles_pct": 21.2,
+      "mean_words": 7.1
+    }
+  }
+}

@@ -5,3 +5,8 @@ pandas>=2.2
 altair>=5.4
 tzdata>=2025.1
 pytest>=8
+# Version 1.7: the chatbot's language model (optional - the chatbot uses its rules when these are missing).
+# onnxruntime has no wheels for Python 3.15 yet; the live site runs 3.14.
+onnxruntime>=1.20; python_version < "3.15"
+tokenizers>=0.20
+numpy>=1.26

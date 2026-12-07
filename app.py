@@ -36,14 +36,14 @@ from src.reminder_service import (SNOOZE_OPTIONS, due_reminders, get_reminder_se
 from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, daily_limit, delete_study_block, done_minutes,
                                     generate_schedule, list_study_blocks, reschedule_study_block,
                                     save_study_blocks, set_block_done)
-from src import browser_backup, public_mode
+from src import browser_backup, nlu_service, public_mode
 from src.security import attempt_unlock, configured_passcode, lockout_remaining
 from src.storage import TIME_ZONE, init_db, local_now, record_activity, set_database_resolver
 from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_task, delete_tasks,
                               find_duplicates, get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
-APP_VERSION = '1.4 (CP2 final)'
+APP_VERSION = '1.7 (CP2 final)'
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Study session': '#2563EB', 'Deadline': '#DC2626'}
 DATA_ERRORS = (ValueError, LookupError, sqlite3.Error)
 
@@ -153,49 +153,79 @@ def missed_sessions(now: datetime, days: int = 14) -> list[dict]:
             and since <= datetime.fromisoformat(b['end_at']) <= now]
 
 
-def complete_selected(ids: list[int], key: str) -> None:
+def clear_ticks(key: str) -> None:
+    # A new table key clears the ticks: the old row numbers would otherwise select the rows that moved up.
+    st.session_state[f'{key}_round'] = st.session_state.get(f'{key}_round', 0) + 1
+
+
+def complete_selected(ids: list[int], key: str, container=None) -> None:
     """Version 1.4: tick rows in a task table, then one click marks them all completed."""
-    if st.button(f'✓ Mark {len(ids)} selected task(s) completed' if ids else '✓ Mark selected tasks completed',
-                 disabled=not ids, key=f'{key}_complete', type='primary' if ids else 'secondary'):
+    if (container or st).button(f'✓ Mark {len(ids)} selected task(s) completed' if ids
+                                else '✓ Mark selected tasks completed',
+                                disabled=not ids, key=f'{key}_complete', type='primary' if ids else 'secondary'):
         now = local_now()
         for tid in ids:
             set_task_status(tid, 'Completed', now=now)
-        # A new table key clears the ticks: the old row numbers would otherwise select the rows that moved up.
-        st.session_state[f'{key}_round'] = st.session_state.get(f'{key}_round', 0) + 1
+        clear_ticks(key)
         flash_success(f'{len(ids)} task(s) marked as completed. Their future study sessions were released.')
 
 
-def selectable_tasks(rows: list[dict], key: str) -> list[int]:
-    """Task table whose rows can be ticked (row selection); returns the IDs of ticked unfinished tasks."""
+def selectable_table(rows: list[dict], key: str) -> list[int]:
+    """Table whose rows can be ticked (row selection); returns the IDs of the ticked rows."""
     event = st.dataframe(rows, hide_index=True, width='stretch', on_select='rerun', selection_mode='multi-row',
                          key=f"{key}_{st.session_state.get(f'{key}_round', 0)}_{abs(hash(tuple(r['ID'] for r in rows)))}")
     picked = getattr(getattr(event, 'selection', None), 'rows', None) or []
-    return [rows[i]['ID'] for i in picked if 0 <= i < len(rows) and rows[i]['Progress'] != 'Completed']
+    return [rows[i]['ID'] for i in picked if 0 <= i < len(rows)]
 
 
-def multi_delete(labels: dict[str, int], default_ids: list[int], noun: str, delete_one, key: str) -> None:
-    """Version 1.4: choose one or more items (or all shown), confirm, and delete them in one go."""
-    round_no = st.session_state.get(f'{key}_delete_round', 0)   # new widget keys after each deletion
-    pick_key = f'{key}_delete_pick_{round_no}'
-    if pick_key not in st.session_state:
-        st.session_state[pick_key] = [k for k, v in labels.items() if v in default_ids]
-    else:   # keep only items that are still listed
-        st.session_state[pick_key] = [k for k in st.session_state[pick_key] if k in labels]
-    picked = st.multiselect(f'{noun.capitalize()}s to delete (choose one or more)', list(labels), key=pick_key)
-    st.button('Select all shown', key=f'{key}_delete_all_{round_no}',
-              on_click=lambda: st.session_state.update({pick_key: list(labels)}))
-    confirmed = st.checkbox('I understand deletion is permanent', key=f'{key}_delete_confirm_{round_no}')
-    if st.button(f'Delete {len(picked)} {noun}(s)', disabled=not (confirmed and picked), key=f'{key}_delete_{round_no}'):
+def unfinished_ids(rows: list[dict], ids: list[int]) -> list[int]:
+    return [r['ID'] for r in rows if r['ID'] in ids and r['Progress'] != 'Completed']
+
+
+def plural(count: int, noun: str) -> str:
+    return f'{count} {noun}' + ('' if count == 1 else 's')
+
+
+@st.dialog('🗑️ Confirm delete')
+def confirm_delete(ids: list[int], names: list[str], noun: str, delete, key: str) -> None:
+    """Version 1.6: pop-up that asks once more before ticked items are deleted for good."""
+    st.markdown(f'**Are you sure you want to delete?** The selected {plural(len(ids), noun)} will be deleted '
+                'permanently.')
+    st.markdown('\n'.join(f'- {name}' for name in names[:10])
+                + (f'\n- … and {len(names) - 10} more' if len(names) > 10 else ''))
+    yes, no = st.columns(2)
+    if yes.button('🗑️ Yes, delete', type='primary', key=f'{key}_delete_yes', width='stretch'):
+        try:
+            count = delete(ids)
+        except DATA_ERRORS as exc:
+            st.error(f'Nothing was deleted: {exc}')
+            return
+        clear_ticks(key)
+        st.session_state.pop('plan_preview', None)   # a plan preview may refer to removed items
+        flash_success(f'{plural(count, noun)} deleted.')
+    if no.button('Cancel', key=f'{key}_delete_no', width='stretch'):
+        st.rerun()
+
+
+def delete_selected(ids: list[int], names: dict[int, str], noun: str, delete, key: str, container=None) -> None:
+    """Button under a tickable table; opens :func:`confirm_delete` for the ticked rows."""
+    if (container or st).button(f'🗑️ Delete {len(ids)} selected {noun}(s)' if ids else f'🗑️ Delete selected {noun}s',
+                                disabled=not ids, key=f'{key}_delete'):
+        confirm_delete(ids, [names[i] for i in ids], noun, delete, key)
+
+
+def delete_each(delete_one):
+    """Delete items one by one (study sessions, fixed events); returns how many were deleted."""
+    def run(ids: list[int]) -> int:
         count = 0
-        for label in picked:
+        for item_id in ids:
             try:
-                delete_one(labels[label])
+                delete_one(item_id)
                 count += 1
             except DATA_ERRORS:
                 pass   # already removed
-        st.session_state[f'{key}_delete_round'] = round_no + 1
-        st.session_state.pop('plan_preview', None)   # a plan preview may refer to removed items
-        flash_success(f'{count} {noun}(s) deleted.')
+        return count
+    return run
 
 
 def session_done_button(block: dict, key: str, container=None) -> None:
@@ -342,8 +372,7 @@ def dashboard() -> None:
                     f"({top['priority_score']:.1f}/100). {top['priority_reason']}")
             rows = [{k: r[k] for k in ('ID', 'Status', 'Task', 'Deadline (MYT)', 'Priority', 'Duration (min)',
                                        'Progress')} for r in task_rows(active_ranked[:6], now)]
-            picked = selectable_tasks(rows, 'dash_tasks')
-            complete_selected(picked, 'dash_tasks')
+            complete_selected(unfinished_ids(rows, selectable_table(rows, 'dash_tasks')), 'dash_tasks')
             st.caption(STATUS_LEGEND + ' · Tick a row, then press the button to mark it completed. Full list in '
                        'Task Management; scoring explained in Priority Recommendations.')
     with right:
@@ -457,10 +486,14 @@ def task_management() -> None:
         if not shown:
             st.info('No tasks match your search or filters. Change a filter or add a task.')
             return
-        picked = selectable_tasks(task_rows(shown, now, sort), 'task_table')
-        complete_selected(picked, 'task_table')
+        rows = task_rows(shown, now, sort)
+        ticked = selectable_table(rows, 'task_table')
+        done_col, delete_col = st.columns(2)
+        complete_selected(unfinished_ids(rows, ticked), 'task_table', container=done_col)
+        delete_selected(ticked, {t['id']: f"#{t['id']} · {t['title']}" for t in shown}, 'task',
+                        lambda ids: delete_tasks(ids, now=local_now()), 'task_table', container=delete_col)
         st.caption(f'{len(shown)} of {len(tasks)} task(s) shown · ' + STATUS_LEGEND
-                   + ' · Tick rows to mark several tasks completed at once.')
+                   + ' · Tick the boxes in front of rows to mark several tasks completed or delete them at once.')
         choices = {f"#{t['id']} · {t['title']}": t['id'] for t in shown}
         selected_id = choices[st.selectbox('Choose a task to edit', list(choices))]
         task = get_task(selected_id)
@@ -500,18 +533,6 @@ def task_management() -> None:
         if task['status'] != 'Completed' and st.button('✓ Mark completed', key=f'done_{selected_id}'):
             set_task_status(selected_id, 'Completed', now=local_now())
             flash_success('Task marked as completed. Future study sessions for it were released.')
-        with st.expander('Delete tasks'):
-            round_no = st.session_state.get('delete_round', 0)   # new widget keys after each deletion
-            labels = {f"#{t['id']} · {t['title']}": t['id'] for t in tasks}
-            picked = st.multiselect('Tasks to delete (choose one or more)', list(labels),
-                                    default=[k for k, v in labels.items() if v == selected_id],
-                                    key=f'delete_pick_{round_no}')
-            confirmed = st.checkbox('I understand deletion is permanent', key=f'delete_confirm_{round_no}')
-            if st.button(f'Delete {len(picked)} task(s)', disabled=not (confirmed and picked),
-                         key=f'delete_tasks_{round_no}'):
-                count = delete_tasks([labels[k] for k in picked], now=local_now())
-                st.session_state['delete_round'] = round_no + 1
-                flash_success(f'{count} task(s) deleted.')
 
 
 # --------------------------------------------------------------------- prioritisation
@@ -696,12 +717,17 @@ def schedule_recommendations() -> None:
         st.info('No study sessions saved yet. Generate a recommendation and accept the blocks you want.')
     else:
         studied = done_minutes(blocks)
-        show_table([{'ID': blk['id'], 'Task': blk['task_title'], 'Start (MYT)': fmt_dt(blk['start_at']),
-                     'End (MYT)': fmt_dt(blk['end_at']),
-                     'Status': ('✅ Done' if blk.get('completed_at') else
-                                'Upcoming' if datetime.fromisoformat(blk['end_at']) > now else
-                                'Past · task done' if blk['task_id'] not in open_ids else 'Missed or past')}
-                    for blk in blocks])
+        ticked = selectable_table([{'ID': blk['id'], 'Task': blk['task_title'], 'Start (MYT)': fmt_dt(blk['start_at']),
+                                    'End (MYT)': fmt_dt(blk['end_at']),
+                                    'Status': ('✅ Done' if blk.get('completed_at') else
+                                               'Upcoming' if datetime.fromisoformat(blk['end_at']) > now else
+                                               'Past · task done' if blk['task_id'] not in open_ids
+                                               else 'Missed or past')}
+                                   for blk in blocks], 'block_table')
+        delete_selected(ticked, {blk['id']: f"#{blk['id']} · {blk['task_title']} · {fmt_dt(blk['start_at'])}"
+                                 for blk in blocks}, 'study session',
+                        delete_each(lambda bid: delete_study_block(bid, now=local_now())), 'block_table')
+        st.caption('Tick the boxes in front of rows to delete several saved sessions at once.')
         if studied:
             st.caption('Studied so far (sessions marked done): ' + ', '.join(
                 f"{next(b['task_title'] for b in blocks if b['task_id'] == tid)} {mins} min"
@@ -729,9 +755,6 @@ def schedule_recommendations() -> None:
                 else:
                     st.session_state.pop('plan_preview', None)
                     flash_success('Study session updated.')
-        with st.expander('Delete saved study sessions'):
-            multi_delete({label: blk['id'] for label, blk in choices.items()}, [item['id']], 'study session',
-                         lambda bid: delete_study_block(bid, now=local_now()), 'block')
     with st.expander('How are recommendations calculated?'):
         st.markdown(dedent('''
         1. Rank unfinished tasks with the explainable priority score.
@@ -962,9 +985,21 @@ def chatbot_page() -> None:
     if live:
         st.success('Live LLM mode: answers come from the configured model using your current data.')
     else:
-        st.info('Offline assistant mode (deterministic natural-language rules, **not an LLM**). ' +
+        st.info('Offline assistant mode (**not an LLM**: every answer is computed from your saved data). ' +
                 ('The live LLM mode is switched off in the public test version.' if public else
                  'Configure a provider and give consent for open-ended conversation.'))
+    # Version 1.7: the StudyFlow language model reads the message (English, Malay, Manglish); rules are the fallback
+    nlu_service.start()
+    nlu = nlu_service.status()
+    if nlu['ready']:
+        st.caption(f"🧠 **Language model on** ({nlu['detail']}): your message is read by the StudyFlow model "
+                   'trained on Malaysian student messages, used when it is at least '
+                   f"{nlu['confidence']:.0%} sure; otherwise the rules decide. It only reads messages and never "
+                   'changes data by itself.')
+    elif nlu['state'] in ('starting', 'downloading', 'loading'):
+        st.caption(f"🧠 {nlu['detail'] or 'Starting the language model ...'} The rules answer until it is ready.")
+    else:
+        st.caption(f"🧠 Language model not available ({nlu['detail'] or nlu['state']}); the rules answer.")
     st.info('**Privacy:** live mode sends task titles, deadlines, priorities, planned sessions and reminders '
             '(descriptions excluded; e-mails and long numbers masked) only after you opt in. '
             'Chat text is not stored in the database.', icon='🔒')
@@ -1061,7 +1096,10 @@ def chatbot_page() -> None:
                       'clarify': 'Needs more detail', 'error': 'Error'}[response['mode']]
         st.session_state['chat_messages'].append({
             'role': 'assistant', 'content': response['text'],
-            'meta': f"{mode_label} · intent: {response['intent']} · {response['elapsed_ms']:.0f} ms"})
+            'meta': f"{mode_label} · intent: {response['intent']} · read by "
+                    f"{response.get('understood_by', 'rules')}"
+                    + (f" ({response['nlu']['confidence']:.0%} sure)" if response.get('nlu') else '')
+                    + f" · {response['elapsed_ms']:.0f} ms"})
         if response.get('proposal'):
             st.session_state['chat_pending_action'] = response['proposal']
         st.session_state['chat_messages'] = st.session_state['chat_messages'][-30:]
@@ -1293,8 +1331,12 @@ def fixed_schedule() -> None:
         now = local_now()
         show_future = st.toggle('Hide past events', value=True)
         shown = [e for e in events if not show_future or datetime.fromisoformat(e['end_at']) >= now] or events
-        show_table([{'ID': e['id'], 'Event': e['title'], 'Type': e['event_type'], 'Start (MYT)': fmt_dt(e['start_at']),
-                     'End (MYT)': fmt_dt(e['end_at'])} for e in shown])
+        ticked = selectable_table([{'ID': e['id'], 'Event': e['title'], 'Type': e['event_type'],
+                                    'Start (MYT)': fmt_dt(e['start_at']), 'End (MYT)': fmt_dt(e['end_at'])}
+                                   for e in shown], 'event_table')
+        delete_selected(ticked, {e['id']: f"#{e['id']} · {e['title']} · {fmt_dt(e['start_at'])}" for e in shown},
+                        'fixed event', delete_each(delete_event), 'event_table')
+        st.caption('Tick the boxes in front of rows to delete several fixed events at once.')
         choices = {f"#{e['id']} · {e['title']} · {fmt_dt(e['start_at'])}": e for e in shown}
         event = choices[st.selectbox('Select fixed event', list(choices))]
         a, b = datetime.fromisoformat(event['start_at']), datetime.fromisoformat(event['end_at'])
@@ -1314,9 +1356,6 @@ def fixed_schedule() -> None:
                     st.error(str(exc))
                 else:
                     flash_success('Fixed event updated.')
-        with st.expander('Delete fixed events'):
-            multi_delete({label: e['id'] for label, e in choices.items()}, [event['id']], 'fixed event',
-                         delete_event, 'event')
 
 
 # ------------------------------------------------------------------------- preferences

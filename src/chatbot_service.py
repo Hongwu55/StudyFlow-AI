@@ -25,6 +25,9 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from src.event_service import list_events
+from src.nlu_labels import ACTION_INTENTS
+from src.nlu_service import english_dates, slot_values
+from src.nlu_service import understand as nlu_understand
 from src.preference_service import WEEKDAY_NAMES, get_preferences
 from src.priority_service import rank_tasks
 from src.reminder_service import list_reminders
@@ -1060,15 +1063,23 @@ def _few(items: Sequence[str], *, max_items: int = 7) -> str:
     return text
 
 
-def offline_answer(question: str, snapshot: Mapping) -> str:
-    """Deterministic, data-grounded answer; never marketed as LLM output."""
+def offline_answer(question: str, snapshot: Mapping, *, intent: str | None = None, task_hint: str = '') -> str:
+    """Deterministic, data-grounded answer; never marketed as LLM output.
+
+    Version 1.7: ``intent`` comes from the language model when it is sure enough (else the rules decide) and
+    ``task_hint`` is the task name the model found in the message.
+    """
     prompt = (question or '').strip()
     if not prompt:
         raise ValueError('Enter a question.')
     lower = prompt.lower()
     tasks = list(snapshot.get('tasks', []))
     now = datetime.fromisoformat(snapshot['reference_time_myt'])
-    intent = classify_intent(prompt, tasks)
+    intent = intent or classify_intent(prompt, tasks)
+
+    if intent == 'small_talk':
+        return ('Hi! 👋 I am the StudyFlow assistant. Ask me what is due, what to do first, or say “add Accounting '
+                'quiz due Friday 5pm”. Type “help” to see everything I can do.')
 
     if intent == 'help':
         return ('**Offline assistant (not an LLM):** Ask about upcoming deadlines, priorities, '
@@ -1191,7 +1202,13 @@ def offline_answer(question: str, snapshot: Mapping) -> str:
             text += f" Top priority: #{tasks[0]['id']} {tasks[0]['title']}."
         return text
     if intent == 'task_lookup':
-        t = match_task(prompt, tasks)
+        t = (match_task(task_hint, tasks, require_cue=False) if task_hint else None) or match_task(prompt, tasks)
+        if t is None:
+            if not tasks:
+                return 'You have no unfinished tasks.'
+            return (f"I could not find a task called “{task_hint or prompt}”. Your unfinished tasks:\n"
+                    + _task_list_text(tasks) + '\n\nAsk again with the task number, e.g. “Tell me about task '
+                    f"#{tasks[0]['id']}”.")
         planned = [s for s in snapshot.get('upcoming_study_sessions', []) if s['task_id'] == t['id']]
         minutes = sum(int((_iso_date(s['end_at']) - _iso_date(s['start_at'])).total_seconds() // 60) for s in planned)
         return (f"**#{t['id']} {t['title']}** — {t['category']}, due {_iso_clock(t['deadline'])}, "
@@ -1316,6 +1333,69 @@ def send_api(messages: Sequence[Mapping], *, api_key: str, model: str = DEFAULT_
         raise ChatbotError('AI provider returned a response in an unexpected format.') from None
 
 
+# ----------------------------------------- version 1.7: change requests understood by the language model
+_MODEL_TO_RULE_INTENT = {'out_of_scope': 'fallback', 'save_blocks': 'schedule_suggestion'}
+
+
+def propose_from_understanding(understood: Mapping, *, now: datetime, history: Sequence[Mapping] = (),
+                               path: str | Path | None = None) -> tuple[dict, str] | None:
+    """Turn the model's reading of a change request into the usual proposal (or a clarifying question).
+
+    The details the model found (task name, date, duration, ...) are rewritten as the plain English command the
+    existing parsers already check, e.g. "eh tolong add Accounting quiz due esok 8 malam, susah gila" ->
+    "Add task Accounting quiz due tomorrow 8pm, very hard". So the same validation, duplicate check and
+    confirmation step apply, and nothing is written here. Returns (proposal, source) or None.
+    """
+    intent = understood.get('intent')
+    slots = slot_values(understood)
+    task, raw_when = slots.get('TASK', ''), slots.get('WHEN', '')
+    when = english_dates(raw_when)
+    ref = re.search(r'\d{1,9}', slots.get('TASK_REF', ''))
+    ref = ref.group(0) if ref else ''
+    extras = ', '.join(english_dates(slots[k]) for k in ('DURATION', 'IMPORTANCE', 'DIFFICULTY') if slots.get(k))
+    if intent in ('create_task', 'new_commitment'):
+        if not task:
+            return {'action': 'clarify', 'message': 'What should I add? Tell me the task name and when it is due, '
+                    'for example “Add task Lab report due Friday 5pm”. Nothing was saved.'}, 'create_task'
+        if raw_when and parse_due(when, now) is None:
+            return {'action': 'clarify', 'message': (
+                f'I understood the task “{task[:150]}” but not the date “{raw_when}”. Say it like “Friday 5pm”, '
+                '“esok 8 malam” or “15/12 11.59pm”. Nothing was saved.')}, 'create_task'
+        command = f'Add task {task}' + (f' due {when}' if when else '') + (f', {extras}' if extras else '')
+        found = propose_create_action(command, now=now, path=path)
+        return (found, 'create_task') if found else None
+    if intent == 'update_deadline':
+        subject = f'task #{ref}' if ref else (task or 'it')
+        found = propose_move_action(f'Move {subject}' + (f' to {when}' if when else ''), now=now,
+                                    history=history, path=path)
+        return (found, 'update_deadline') if found else None
+    if intent == 'mark_done':
+        if ref:
+            found = propose_status_action(f'Mark task #{ref} complete', path=path) or {
+                'action': 'clarify', 'message': f'I could not find task #{ref}. Nothing was changed.'}
+        else:
+            found = propose_done_by_name(f'I finished {task or "it"}', history=history, path=path)
+        if found is None:
+            tasks = _open_tasks(path)
+            found = {'action': 'clarify', 'message': (
+                f'Which task did you finish? I could not find “{task}”. Your unfinished tasks:\n'
+                + _task_list_text(tasks) + '\n\nReply for example “Mark task #N complete”.') if tasks
+                else 'You have no unfinished tasks, so there is nothing to mark as done.'}
+        return found, 'set_status'
+    if intent == 'mark_not_started':
+        found = None
+        if ref:
+            found = propose_status_action(f'Reopen task #{ref}', path=path)
+        elif task:
+            done = [t for t in list_tasks(path=path) if t['status'] == 'Completed']
+            if (match := match_task(task, done, require_cue=False)) is not None:
+                found = {'action': 'set_status', 'task_id': int(match['id']), 'title': match['title'],
+                         'status': 'Not started', 'old_status': match['status']}
+        return (found or {'action': 'clarify', 'message': 'Which completed task should I reopen? Say for example '
+                          '“Reopen task #3”. Nothing was changed.'}), 'set_status'
+    return None
+
+
 def answer_question(question: str, *, now: datetime, path: str | Path | None = None,
                     history: Sequence[Mapping] = (), api_key: str = '',
                     consent: bool = False, model: str = DEFAULT_MODEL,
@@ -1338,6 +1418,20 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
             ('new_commitment', lambda: propose_from_statement(question, now=now, path=path))):
         if (proposal := propose()) is not None:
             break
+    # Version 1.7: the language model reads the message (None when it is off, missing or still loading). Clear
+    # English commands are still handled by the rules above; the model handles the way students actually write.
+    understood = nlu_understand(question)
+    sure = bool(understood and understood['used'])
+    by_model = False
+    if proposal is None and sure and understood['intent'] in ACTION_INTENTS:
+        if (found := propose_from_understanding(understood, now=now, history=history, path=path)) is not None:
+            (proposal, source), by_model = found, True
+    model_intent = None
+    if proposal is None and sure and (understood['intent'] not in ACTION_INTENTS
+                                      or understood['intent'] == 'save_blocks'):
+        model_intent, by_model = _MODEL_TO_RULE_INTENT.get(understood['intent'], understood['intent']), True
+    task_hint = slot_values(understood).get('TASK', '') if sure else ''
+    reading = english_dates(question) if sure else question
     if proposal and proposal['action'] in ('set_status', 'create_task', 'update_deadline'):
         result = {'mode': 'confirmation', 'intent': proposal['action'],
                   'text': _confirmation_text(proposal), 'proposal': proposal}
@@ -1345,10 +1439,10 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
         result = {'mode': 'clarify', 'intent': source, 'text': proposal['message'], 'proposal': None}
     else:
         live = bool(consent and ((api_key or '').strip() or is_local_endpoint(base_url)))
-        wants_plan = classify_intent(question) in ('schedule_suggestion', 'feasibility', 'priority', 'today_plan',
-                                                   'cannot_finish')
+        wants_plan = (model_intent or classify_intent(question)) in ('schedule_suggestion', 'feasibility', 'priority',
+                                                                     'today_plan', 'cannot_finish')
         snapshot = student_snapshot(now=now, path=path, include_schedule_preview=live or wants_plan)
-        intent = classify_intent(question, snapshot['tasks'])
+        intent = model_intent or classify_intent(question, snapshot['tasks'])
         if live:
             try:
                 text = send_api(build_messages(question, snapshot, history), api_key=api_key,
@@ -1357,18 +1451,22 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
             except ChatbotError as exc:
                 result = {'mode': 'offline_fallback', 'intent': intent, 'proposal': None,
                           'text': f'⚠️ {exc} Showing the offline answer instead.\n\n'
-                                  + offline_answer(question, snapshot)}
+                                  + offline_answer(reading, snapshot, intent=intent, task_hint=task_hint)}
         else:
-            result = {'mode': 'offline', 'intent': intent, 'text': offline_answer(question, snapshot),
+            result = {'mode': 'offline', 'intent': intent, 'text': offline_answer(reading, snapshot, intent=intent,
+                                                                              task_hint=task_hint),
                       'proposal': None}
             offer = save_offer(intent, snapshot, now)
             if offer:
                 result['proposal'] = offer
                 result['text'] += (f"\n\nPress **Save these {offer['count']} block(s)** below to add them to your "
                                    'schedule, or keep chatting to skip.')
+    result['understood_by'] = 'language model' if by_model else 'rules'
+    if understood:
+        result['nlu'] = {'intent': understood['intent'], 'confidence': understood['confidence'], 'used': sure}
     result['elapsed_ms'] = round((perf_counter() - started) * 1000, 2)
     if log:
         record_activity('chat_answered', occurred_at=now, path=path,
                         detail={'mode': result['mode'], 'intent': result['intent'],
-                                'elapsed_ms': result['elapsed_ms']})
+                                'understood_by': result['understood_by'], 'elapsed_ms': result['elapsed_ms']})
     return result

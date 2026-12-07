@@ -1,0 +1,5 @@
+id,intent,message,notes
+EXAMPLE-1,create_task,tolong add [Accounting quiz](TASK) due [esok 8 malam](WHEN),Example row (ignored). Copy this file to data/private/real_user_messages.csv and replace these rows.
+EXAMPLE-2,deadlines,what's due [this week](WHEN) ah,"intent = one of the 23 names in src/nlu_labels.py; mark slots as [text](LABEL)"
+EXAMPLE-3,mark_done,dah siap [#3](TASK_REF),Labels: TASK TASK_REF WHEN DURATION IMPORTANCE DIFFICULTY
+EXAMPLE-4,,bila kelas esok,Rows with an empty intent are skipped (not labelled yet)
