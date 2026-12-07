@@ -341,7 +341,8 @@ def free_study_minutes(*, now: datetime, days: int, preferences: Mapping,
                        events: Sequence[Mapping], blocks: Sequence[Mapping]) -> list[dict]:
     """Free minutes per day inside the preferred study window (from ``now``).
 
-    Fixed events and saved study sessions are subtracted; break buffers are not.
+    Fixed events and saved study sessions are subtracted; break buffers are not. Version 1.7: each day also lists
+    its free ``slots`` ({start_at, end_at, minutes}, at least 15 minutes long), so the chatbot can show when.
     """
     now = _dt(now)
     if type(days) is not int or not 1 <= days <= MAX_HORIZON_DAYS:
@@ -357,7 +358,7 @@ def free_study_minutes(*, now: datetime, days: int, preferences: Mapping,
         end = datetime.combine(day, study_end)
         if end <= start or day.weekday() not in study_days:
             result.append({'date': day.isoformat(), 'window_minutes': 0, 'busy_minutes': 0,
-                           'free_minutes': 0})
+                           'free_minutes': 0, 'slots': []})
             continue
         if limit:   # version 1.4: free study time also stays within the daily study limit
             studied = sum(_duration_minutes(*_period(b)) for b in blocks if _period(b)[0].date() == day)
@@ -374,8 +375,15 @@ def free_study_minutes(*, now: datetime, days: int, preferences: Mapping,
         window = int((end - start).total_seconds() // 60)
         occupied = int(sum((b - a).total_seconds() for a, b in merged) // 60)
         free = window - occupied if day_cap is None else min(window - occupied, day_cap)
+        slots, cursor = [], start
+        for a, b in merged + [[end, end]]:
+            if (a - cursor).total_seconds() >= 15 * 60:
+                slots.append({'start_at': cursor.isoformat(timespec='minutes'),
+                              'end_at': a.isoformat(timespec='minutes'),
+                              'minutes': int((a - cursor).total_seconds() // 60)})
+            cursor = max(cursor, b)
         result.append({'date': day.isoformat(), 'window_minutes': window,
-                       'busy_minutes': occupied, 'free_minutes': free})
+                       'busy_minutes': occupied, 'free_minutes': free, 'slots': slots})
     return result
 
 

@@ -43,7 +43,7 @@ from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_ta
                               find_duplicates, get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
-APP_VERSION = '1.7 (CP2 final)'
+APP_VERSION = '1.7.1 (CP2 final)'
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Study session': '#2563EB', 'Deadline': '#DC2626'}
 DATA_ERRORS = (ValueError, LookupError, sqlite3.Error)
 
@@ -1098,7 +1098,8 @@ def chatbot_page() -> None:
             'role': 'assistant', 'content': response['text'],
             'meta': f"{mode_label} · intent: {response['intent']} · read by "
                     f"{response.get('understood_by', 'rules')}"
-                    + (f" ({response['nlu']['confidence']:.0%} sure)" if response.get('nlu') else '')
+                    + (f" ({response['nlu']['confidence']:.0%} sure)"
+                       if response.get('nlu') and response.get('understood_by') == 'language model' else '')
                     + f" · {response['elapsed_ms']:.0f} ms"})
         if response.get('proposal'):
             st.session_state['chat_pending_action'] = response['proposal']

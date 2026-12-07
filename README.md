@@ -68,14 +68,15 @@ Try: `What should I prioritise first?` · `What is due this week?` · `How much 
 `What's my plan for today?` · `Suggest a study plan for this week` · `When is the database lab due?` ·
 `Add task Physics lab report due Friday 5pm, 2 hours, important` · `Mark task #3 complete` · `Reopen task #3` ·
 `Help me plan my day` · `How much time should I allocate to studying?` · `I have an exam next week` ·
-`Move task #2 to Friday 5pm` · `I cannot complete my task today`.
+`Move task #2 to Friday 5pm` · `I cannot complete my task today` · `Show me this week's schedule` ·
+`When am I busy?` · `When am I free tomorrow?` · `Plan tomorrow` · `What is due next week?`.
 
 Changes are never applied directly: the chatbot shows a proposal and the student clicks **Confirm change** or **Cancel**.
 
 ## 3. Tests and evidence
 
 ```powershell
-python -m pytest -q                       # 446 automated tests (unit, integration, UI via Streamlit AppTest)
+python -m pytest -q                       # 467 automated tests (unit, integration, UI via Streamlit AppTest)
 python -m evaluation.run_all              # regenerates all Chapter 4 evidence in docs/evidence/ (about 3–4 min)
 python -m evaluation.ai_scenarios         # AI feature evaluation only
 python -m evaluation.verification         # functional / integration / non-functional test tables only

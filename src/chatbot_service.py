@@ -175,9 +175,11 @@ def student_snapshot(*, now: datetime, path: str | Path | None = None,
             'break_minutes': int(prefs['break_minutes']),
             'study_days': ', '.join(WEEKDAY_NAMES[int(c)] for c in prefs.get('study_days') or '0123456'),
         },
-        'free_study_minutes_next_7_days': free_study_minutes(
-            now=now, days=7, preferences=prefs, events=all_events, blocks=all_blocks),
     }
+    # Version 1.7: 14 days with the free slots of each day, so "When am I free next week?" can be answered
+    free_days = free_study_minutes(now=now, days=14, preferences=prefs, events=all_events, blocks=all_blocks)
+    snapshot['free_study_minutes_next_7_days'] = free_days[:7]
+    snapshot['free_study_minutes_days_8_to_14'] = free_days[7:]
     if include_schedule_preview:
         snapshot['suggested_schedule_preview'] = schedule_preview(now=now, path=path)
     return snapshot
@@ -684,14 +686,15 @@ def confirm_status_action(proposal: Mapping, *, now: datetime | None = None,
     return f"Task #{tid} ({current['title']}) updated to {proposal['status']}."
 
 
-def save_offer(intent: str, snapshot: Mapping, now: datetime) -> dict | None:
+def save_offer(intent: str, snapshot: Mapping, now: datetime, question: str = '') -> dict | None:
     """Offer to save the suggested blocks shown in a plan answer (version 1.4). Nothing is saved here."""
     preview = snapshot.get('suggested_schedule_preview') or {}
     blocks = list(preview.get('blocks') or [])
     if intent == 'today_plan':
-        if any(_iso_date(s['start_at']).date() == now.date() for s in snapshot.get('upcoming_study_sessions', [])):
+        day = _plan_day(question, now)          # version 1.7: the day that was asked about
+        if any(_iso_date(s['start_at']).date() == day for s in snapshot.get('upcoming_study_sessions', [])):
             return None
-        blocks = [b for b in blocks if _iso_date(b['start_at']).date() == now.date()]
+        blocks = [b for b in blocks if _iso_date(b['start_at']).date() == day]
     elif intent != 'schedule_suggestion':
         return None
     if not blocks:
@@ -1008,6 +1011,117 @@ def _cannot_finish_answer(prompt: str, tasks: Sequence[Mapping], snapshot: Mappi
     return '\n\n'.join(parts)
 
 
+# ---------------------------------------------- version 1.7: which day or week a question is about
+_BUSY_DAY = re.compile(r"\bbusiest\b|\bmost busy\b|\b(when|which days?|what days?)\b.*\bbusy\b", re.IGNORECASE)
+_SCHEDULE_WORD = re.compile(r'\b(schedule|timetable|calendar)\b', re.IGNORECASE)
+_VIEW_CUE = re.compile(r"\b(show|see|view|check|display|look at|what(?:'s| is| are)?|give me|my)\b", re.IGNORECASE)
+_PLAN_REQUEST = re.compile(r'\b(plan|planning|organi[sz]e|arrange)\b'
+                           r'|\b(suggest|recommend|generate|make|create|build|propose|give me)\b.*'
+                           r'\b(plan|schedule|timetable|study blocks?|study sessions?)\b'
+                           r'|\bschedule (my|the|all|these|those|some)\b|\bwhen should i study\b', re.IGNORECASE)
+
+
+def _window_kind(text: str, now: datetime) -> tuple[str, object] | None:
+    """('day', date) for today / tomorrow / a weekday / a date, ('week', (start, end, label)) for this or next week."""
+    lower = english_dates(text or '').lower()
+    if re.search(r'\b(today|tonight)\b', lower):
+        return 'day', now.date()
+    if re.search(r'\b(this|next) week\b', lower):
+        return 'week', _statement_window(lower, now)
+    if _EXPLICIT_DATE.search(lower) and (day := parse_due(lower, now)) is not None:
+        return 'day', day.date()
+    return None
+
+
+def _plan_day(text: str, now: datetime) -> date:
+    window = _window_kind(text, now)
+    return window[1] if window and window[0] == 'day' else now.date()
+
+
+def rule_first_intent(question: str, now: datetime) -> str | None:
+    """Questions whose wording is clear enough that the rules decide even when the model is sure (version 1.7).
+
+    Found in testing the live site: the model read "show me this week schedule" as today's plan, "plan my study for
+    today" as a 7-day plan and "which day am I busiest" as a priority question.
+    """
+    if _BUSY_DAY.search(question):
+        return 'classes'
+    window = _window_kind(question, now)
+    if _PLAN_REQUEST.search(question):
+        if window:
+            return 'today_plan' if window[0] == 'day' else 'schedule_suggestion'
+        return None
+    if _SCHEDULE_WORD.search(question) and (window or _VIEW_CUE.search(question)):
+        return 'today_plan' if window and window[0] == 'day' and window[1] == now.date() else 'classes'
+    return None
+
+
+def adjust_intent(intent: str, question: str, now: datetime) -> str:
+    """A plan request for one day is a day plan; a 'today' plan for a whole week is the week's schedule."""
+    window = _window_kind(question, now)
+    if intent == 'schedule_suggestion' and window and window[0] == 'day':
+        return 'today_plan'
+    if intent == 'today_plan' and window and window[0] == 'week':
+        return 'schedule_suggestion' if _PLAN_REQUEST.search(question) else 'classes'
+    return intent
+
+
+def _free_days(snapshot: Mapping) -> list[dict]:
+    return list(snapshot.get('free_study_minutes_next_7_days', [])) + list(
+        snapshot.get('free_study_minutes_days_8_to_14', []))
+
+
+def _span(a: datetime, b: datetime) -> str:
+    return f'{a:%I:%M %p}–{b:%I:%M %p}'
+
+
+def _free_time_answer(prompt: str, snapshot: Mapping, now: datetime) -> str:
+    """'When am I free?' as a timeline: the free slots of each day within the study hours (version 1.7)."""
+    days = _free_days(snapshot)
+    window = _window_kind(prompt, now)
+    if window is None or (window[0] == 'week' and 'this week' in english_dates(prompt).lower()):
+        chosen, label = days[:7], 'the next 7 days' if window is None else 'this week'
+    elif window[0] == 'day':
+        chosen = [d for d in days if d['date'] == window[1].isoformat()]
+        label = 'today' if window[1] == now.date() else f'{window[1]:%A %d %B}'
+        if not chosen:
+            return (f'I can show free time for the next 14 days only; {label} is further away. Ask about a closer '
+                    'day, or open the Weekly Calendar.')
+    else:
+        start, end, label = window[1]
+        chosen = [d for d in days if start.date() <= date.fromisoformat(d['date']) <= end.date()]
+    p = snapshot['study_preferences']
+    lines, total, capped = [], 0, []
+    for d in chosen:
+        day = date.fromisoformat(d['date'])
+        name = f"{day:%a %d %b}" + (' (today)' if day == now.date() else '')
+        slots = [(_iso_date(s['start_at']), _iso_date(s['end_at'])) for s in d.get('slots', [])]
+        if not d['window_minutes']:
+            reason = 'your study hours are over' if day == now.date() else 'not one of your study days'
+            lines.append(f'**{name}:** no study time ({reason})')
+            continue
+        if not slots:
+            lines.append(f'**{name}:** fully booked')
+            continue
+        open_minutes = sum(int((b - a).total_seconds() // 60) for a, b in slots)
+        total += d['free_minutes']
+        line = f"**{name}:** {', '.join(_span(a, b) for a, b in slots)} ({_minutes_text(open_minutes)})"
+        if d['free_minutes'] <= 0:
+            line += ' — your daily study limit is already used up'
+        elif d['free_minutes'] < open_minutes:
+            capped.append(d['free_minutes'])
+        lines.append(line)
+    if not lines:
+        return f'No study hours fall in {label}.'
+    return (f"**When you are free to study ({label}, within your study hours {p['study_start']}–{p['study_end']}):**"
+            '\n' + '\n'.join('- ' + x for x in lines)
+            + (f'\n\nYour daily study limit (Preferences) allows at most {_minutes_text(max(capped))} of study on '
+               f'{"that day" if len(chosen) == 1 else "each day"}, so you can study {_minutes_text(total)} in total.'
+               if capped else f'\n\nIn total {_minutes_text(total)} of study time is free.')
+            + ' Classes, fixed events and saved study sessions are already left out. Say “plan my day” to fill the '
+            'free time with study blocks.')
+
+
 def _classes_window(prompt: str, now: datetime) -> tuple[datetime, datetime, str]:
     lower = prompt.lower()
     if re.search(r'\b(today|tonight)\b', lower):
@@ -1017,37 +1131,103 @@ def _classes_window(prompt: str, now: datetime) -> tuple[datetime, datetime, str
 
 
 def _classes_answer(prompt: str, tasks: Sequence[Mapping], snapshot: Mapping, now: datetime) -> str:
-    """'What classes do I have tomorrow?' / 'When am I busy this week?' (version 1.4).
+    """'What classes do I have tomorrow?', 'Show me this week's schedule', 'When am I busy?' (versions 1.4, 1.7).
 
-    Lists fixed events and saved study sessions per day in the asked window, plus deadlines in it.
+    One line per day with the classes and fixed events, saved study sessions and deadlines in time order. For
+    'busy' questions the busiest day comes first, with the reason.
     """
+    prompt = english_dates(prompt)
     start, end, label = _classes_window(prompt, now)
     start = max(start, datetime.combine(now.date(), time(0, 0)))
-    rows: dict[date, list[tuple[datetime, str]]] = {}
+    first, last = start.date(), (end - timedelta(minutes=1)).date()
+    last = min(last, first + timedelta(days=6))
+    items: dict[date, list[tuple[datetime, str]]] = {}
+    booked: dict[date, int] = {}
+    booked_items: dict[date, list[str]] = {}
+    due: dict[date, list[Mapping]] = {}
 
-    def add(item_start: datetime, text: str) -> None:
-        rows.setdefault(item_start.date(), []).append((item_start, text))
+    def add(at: datetime, text: str) -> None:
+        if first <= at.date() <= last:
+            items.setdefault(at.date(), []).append((at, text))
+
+    def book(a: datetime, b: datetime, text: str) -> None:
+        day = a.date()
+        if first <= day <= last:
+            booked[day] = booked.get(day, 0) + int((b - a).total_seconds() // 60)
+            booked_items.setdefault(day, []).append(text)
 
     for e in snapshot.get('upcoming_fixed_events', []):
         a, b = _iso_date(e['start_at']), _iso_date(e['end_at'])
         if a < end and b > start:
             kind = f" ({e['type'].lower()})" if e.get('type') else ''
-            add(max(a, start), f"{e['title']}{kind} {a:%I:%M %p}–{b:%I:%M %p}")
+            add(max(a, start), f"{e['title']}{kind} {_span(a, b)}")
+            book(max(a, start), b, f"{e['title']}{kind} {_span(a, b)}")
     for s in snapshot.get('upcoming_study_sessions', []):
         a, b = _iso_date(s['start_at']), _iso_date(s['end_at'])
         if a < end and b > start:
-            add(a, f"study session: {s['task_title']} {a:%I:%M %p}–{b:%I:%M %p}")
-    due = sorted((t for t in tasks if start <= _iso_date(t['deadline']) < end), key=lambda t: t['deadline'])
-    if not rows:
-        text = (f"**Nothing is scheduled for {label}.** You have no classes, fixed events or saved study "
-                'sessions then, so your study hours are free.')
-    else:
-        lines = [f"{day:%a %d %b}: " + '; '.join(t for _, t in sorted(items)) for day, items in sorted(rows.items())]
-        text = f"**Your classes and commitments for {label}:**\n" + _few(lines, max_items=8)
-    if due:
-        text += '\n\nDue in this period: ' + ', '.join(
-            f"#{t['id']} {t['title']} ({_iso_clock(t['deadline'])})" for t in due[:6]) + '.'
-    return text + '\n\nAdd or change classes in **Fixed Schedule**; the Weekly Calendar shows the same items.'
+            add(a, f"study session: {s['task_title']} {_span(a, b)}")
+            book(a, b, f"study session {s['task_title']} {_span(a, b)}")
+    for t in tasks:
+        d = _iso_date(t['deadline'])
+        if start <= d < end and first <= d.date() <= last:
+            add(d, f"⏰ #{t['id']} {t['title']} due {d:%I:%M %p}")
+            due.setdefault(d.date(), []).append(t)
+    if not items:
+        return (f"**Nothing is scheduled for {label}.** You have no classes, fixed events, saved study sessions or "
+                'deadlines then, so your study hours are free.')
+    one_day = first == last
+    lines = []
+    for offset in range((last - first).days + 1):
+        day = first + timedelta(days=offset)
+        entries = '; '.join(text for _, text in sorted(items.get(day, []), key=lambda x: x[0]))
+        lines.append(f"**{day:%a %d %b}**: " + (entries or 'nothing booked'))
+    timeline = f"**Your schedule for {label}** (classes, fixed events, study sessions and ⏰ deadlines):\n" + \
+        '\n'.join('- ' + x for x in lines)
+    parts = []
+    if re.search(r'\bbusy|busiest\b', prompt, re.IGNORECASE) and not one_day:
+        parts.append(_busiest_text(first, last, booked, booked_items, due, snapshot))
+    parts.append(timeline)
+    parts.append('Add or change classes in **Fixed Schedule**; the Weekly Calendar shows the same items.')
+    return '\n\n'.join(parts)
+
+
+def _busiest_text(first: date, last: date, booked: Mapping, booked_items: Mapping, due: Mapping,
+                  snapshot: Mapping) -> str:
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    load = {d: (booked.get(d, 0), len(due.get(d, []))) for d in days}
+    ranked = sorted(days, key=lambda d: (load[d], -d.toordinal()), reverse=True)
+    top = ranked[0]
+    if load[top] == (0, 0):
+        return '**Nothing is booked and nothing is due in this period**, so no day is busier than another.'
+    free = {d['date']: d for d in _free_days(snapshot)}
+    reasons = []
+    if booked.get(top):
+        reasons.append(f"{_minutes_text(booked[top])} already booked ({'; '.join(booked_items[top])})")
+    if due.get(top):
+        reasons.append(f"{len(due[top])} deadline(s) ("
+                       + ', '.join(f"#{t['id']} {t['title']} at {_iso_date(t['deadline']):%I:%M %p}" for t in due[top])
+                       + ')')
+    text = f"**Your busiest day is {top:%A %d %b}:** " + ' and '.join(reasons) + '.'
+    if (f := free.get(top.isoformat())) is not None:
+        text += f" That leaves {_minutes_text(f['free_minutes']) if f['free_minutes'] else 'no'} of free study time."
+    tie = [d for d in days if d != top and load[d][0] == load[top][0] and load[top][0]]
+    text += ('\n\n*How I decided:* the day with the most hours taken by classes, fixed events and saved study '
+             'sessions' + (', and then the most deadlines (another day has the same booked hours)' if tie else '')
+             + '.')
+    others = [d for d in ranked[1:] if load[d] != (0, 0)][:2]
+    if others:
+        text += ' Next busiest: ' + ', '.join(
+            f"{d:%a %d %b} ({_minutes_text(load[d][0]) if load[d][0] else 'nothing'} booked"
+            + (f", {load[d][1]} deadline(s)" if load[d][1] else '') + ')' for d in others) + '.'
+    most_due = max(days, key=lambda d: (load[d][1], -d.toordinal()))
+    if load[most_due][1] > max(1, load[top][1]):
+        text += f" Most deadlines fall on {most_due:%a %d %b} ({load[most_due][1]})."
+    lighter = [d for d in days if d != top and free.get(d.isoformat(), {}).get('free_minutes')]
+    if lighter:
+        best = min(lighter, key=lambda d: (load[d], -free[d.isoformat()]['window_minutes'], d.toordinal()))
+        text += (f" Your lightest study day is {best:%a %d %b} ({_minutes_text(free[best.isoformat()]['free_minutes'])}"
+                 ' free): work for the busy day can go there.')
+    return text
 
 
 def _reason_text(reason: str | None) -> str:
@@ -1076,6 +1256,7 @@ def offline_answer(question: str, snapshot: Mapping, *, intent: str | None = Non
     tasks = list(snapshot.get('tasks', []))
     now = datetime.fromisoformat(snapshot['reference_time_myt'])
     intent = intent or classify_intent(prompt, tasks)
+    lower = english_dates(prompt).lower()
 
     if intent == 'small_talk':
         return ('Hi! 👋 I am the StudyFlow assistant. Ask me what is due, what to do first, or say “add Accounting '
@@ -1140,34 +1321,34 @@ def offline_answer(question: str, snapshot: Mapping, *, intent: str | None = Non
                 for u in preview['unscheduled'][:5]) + '.'
         return text + '\n\nOpen **Schedule Recommendations** to review, edit and save these blocks.'
     if intent == 'free_time':
-        days = snapshot.get('free_study_minutes_next_7_days', [])
-        total = sum(d['free_minutes'] for d in days)
-        lines = [f"{date.fromisoformat(d['date']):%a %d %b}: {_minutes_text(d['free_minutes'])} free "
-                 f"of {_minutes_text(d['window_minutes'])}" for d in days if d['window_minutes']]
-        return (f"**Free study time within your preferred hours (next 7 days): {_minutes_text(total)}**\n"
-                + _few(lines) + '\n\nFixed events and saved study sessions are already excluded.')
+        return _free_time_answer(prompt, snapshot, now)
     if intent == 'today_plan':
-        today = now.date()
+        today = _plan_day(prompt, now)          # version 1.7: "plan tomorrow" plans tomorrow, not the week
+        is_today = today == now.date()
+        day_name = 'today' if is_today else f'{today:%a %d %b}'
         sessions = [s for s in snapshot.get('upcoming_study_sessions', [])
                     if _iso_date(s['start_at']).date() == today]
         due_today = [t for t in tasks if _iso_date(t['deadline']).date() == today]
         events = [e for e in snapshot.get('upcoming_fixed_events', [])
                   if _iso_date(e['start_at']).date() <= today <= _iso_date(e['end_at']).date()]
-        parts = [f"**Today ({today:%A %d %b}):**"]
+        parts = [f"**Today ({today:%A %d %b}):**" if is_today else f"**Plan for {today:%A %d %b}:**"]
         parts.append('Classes and fixed events: ' + ('; '.join(
             f"{e['title']} {_iso_date(e['start_at']):%I:%M %p}–{_iso_date(e['end_at']):%I:%M %p}"
             for e in events) if events else 'none.'))
         parts.append('Study sessions: ' + ('; '.join(
             f"{s['task_title']} {_iso_date(s['start_at']):%I:%M %p}–{_iso_date(s['end_at']):%I:%M %p}"
-            for s in sessions) if sessions else 'none saved for today.'))
+            for s in sessions) if sessions else f'none saved for {day_name}.'))
         suggested = [b for b in (snapshot.get('suggested_schedule_preview') or {}).get('blocks', [])
                      if _iso_date(b['start_at']).date() == today]
         if not sessions and suggested:
-            parts.append('Suggested for today (not saved): ' + '; '.join(
+            parts.append(f'Suggested for {day_name} (not saved): ' + '; '.join(
                 f"{b['task_title']} {_iso_date(b['start_at']):%I:%M %p}–{_iso_date(b['end_at']):%I:%M %p}"
                 for b in suggested) + '. Save them in Schedule Recommendations.')
-        parts.append('Due today: ' + (', '.join(f"#{t['id']} {t['title']}" for t in due_today)
-                                      if due_today else 'nothing.'))
+        if not sessions and not suggested and tasks:
+            parts.append(f'Suggested for {day_name}: no study block fits (your study hours are full or over, the '
+                         'daily limit is reached, or the work is planned on other days).')
+        parts.append(f'Due {day_name}: ' + (', '.join(f"#{t['id']} {t['title']}" for t in due_today)
+                                             if due_today else 'nothing.'))
         if tasks:
             top = tasks[0]
             parts.append(f"Highest priority now: #{top['id']} {top['title']} "
@@ -1235,6 +1416,15 @@ def offline_answer(question: str, snapshot: Mapping, *, intent: str | None = Non
             return ('Tell me the date, for example "What is due on 10 December?" or "What is due tomorrow?". '
                     'Your unfinished tasks by due date:\n' + _few([
                         f"#{t['id']} {t['title']} — due {_iso_clock(t['deadline'])}" for t in chosen]))
+        elif re.search(r'\b(this|next) week\b', lower):
+            # version 1.7: "next week" is Monday-Sunday of next week (it used to list this week's tasks)
+            start, end, label = _statement_window(lower, now)
+            chosen = sorted((t for t in tasks if max(start, now) <= _iso_date(t['deadline']) <= end),
+                            key=lambda t: (t['deadline'], t['id']))
+            if not chosen:
+                return f'Nothing unfinished is due {label}.'
+            return f'**Due {label}:**\n' + _few([
+                f"#{t['id']} {t['title']} — due {_iso_clock(t['deadline'])}" for t in chosen])
         elif 'week' in lower:
             chosen = [t for t in tasks if now <= _iso_date(t['deadline']) <= now + timedelta(days=7)]
         else:
@@ -1427,9 +1617,11 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
         if (found := propose_from_understanding(understood, now=now, history=history, path=path)) is not None:
             (proposal, source), by_model = found, True
     model_intent = None
-    if proposal is None and sure and (understood['intent'] not in ACTION_INTENTS
-                                      or understood['intent'] == 'save_blocks'):
+    first = rule_first_intent(question, now) if proposal is None else None
+    if first is None and proposal is None and sure and (understood['intent'] not in ACTION_INTENTS
+                                                        or understood['intent'] == 'save_blocks'):
         model_intent, by_model = _MODEL_TO_RULE_INTENT.get(understood['intent'], understood['intent']), True
+    model_intent = first or model_intent
     task_hint = slot_values(understood).get('TASK', '') if sure else ''
     reading = english_dates(question) if sure else question
     if proposal and proposal['action'] in ('set_status', 'create_task', 'update_deadline'):
@@ -1439,10 +1631,10 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
         result = {'mode': 'clarify', 'intent': source, 'text': proposal['message'], 'proposal': None}
     else:
         live = bool(consent and ((api_key or '').strip() or is_local_endpoint(base_url)))
-        wants_plan = (model_intent or classify_intent(question)) in ('schedule_suggestion', 'feasibility', 'priority',
-                                                                     'today_plan', 'cannot_finish')
+        wants_plan = adjust_intent(model_intent or classify_intent(question), question, now) in (
+            'schedule_suggestion', 'feasibility', 'priority', 'today_plan', 'cannot_finish')
         snapshot = student_snapshot(now=now, path=path, include_schedule_preview=live or wants_plan)
-        intent = model_intent or classify_intent(question, snapshot['tasks'])
+        intent = adjust_intent(model_intent or classify_intent(question, snapshot['tasks']), question, now)
         if live:
             try:
                 text = send_api(build_messages(question, snapshot, history), api_key=api_key,
@@ -1456,7 +1648,7 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
             result = {'mode': 'offline', 'intent': intent, 'text': offline_answer(reading, snapshot, intent=intent,
                                                                               task_hint=task_hint),
                       'proposal': None}
-            offer = save_offer(intent, snapshot, now)
+            offer = save_offer(intent, snapshot, now, reading)
             if offer:
                 result['proposal'] = offer
                 result['text'] += (f"\n\nPress **Save these {offer['count']} block(s)** below to add them to your "
