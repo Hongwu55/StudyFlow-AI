@@ -128,7 +128,7 @@ def test_questions_use_the_model_intent_and_malay_dates(db_path, model_says):
     assert 'Tuesday 08 December 2026' in text and 'Statistics tutorial' in text and 'FYP' not in text
     model_says(understood('small_talk'))
     result = ask('tq bro', db_path)
-    assert result['intent'] == 'small_talk' and result['text'].startswith('Hi!')
+    assert result['intent'] == 'small_talk' and result['text'].startswith("You're welcome")   # v1.14: thanks
     model_says(understood('out_of_scope'))
     assert ask('can you cook nasi lemak', db_path)['intent'] == 'fallback'
 

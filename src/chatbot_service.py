@@ -1012,7 +1012,26 @@ def _confirmation_text(proposal: Mapping) -> str:
 
 
 # ---------------------------------------------------------------- offline NLU intents
+# Version 1.14: a short greeting, thanks or goodbye on its own (it used to get "outside what I can help with")
+_SMALL_TALK_RX = (r"^\W*(hi+|hello+|helo|hey+|hiya|hai|yo|good (morning|afternoon|evening|night|day)|morning"
+                  r"|thanks?|thank (you|u)|thx|tq|ty|ok(ay)?|alright|cool|nice|great|awesome|noted|got it"
+                  r"|bye|goodbye|see (you|ya))(\s+(there|bro|sis|dude|man|mate|so much|a lot|again|studyflow|bot"
+                  r"|assistant|you|u))*\W*$")
+# Version 1.14: asking for help. Checked before every other question type, so "help with classes" gets the guide to
+# classes rather than the class list. "Help me plan my day" and "help me prioritise" are not help requests.
+_HELP_RX = (r"^\W*(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:i\s+)?(?:need\s+(?:some\s+)?)?"
+            r"(?:help|guide|tips?|instructions?)(?:\s+(?:me|please|pls))?(?:\s+(?:with|on|about|for|using)\b.*|\W*)$"
+            r"|^\W*(?:(?:so|ok|okay|then|and|but)\W+)?(?:how (?:do|can|could) (?:i|we)|how to|where (?:do|can) i"
+            r"|what do i (?:press|click|type))\s+(?:\w+\s+){0,2}?(?:add|create|enter|key in|input|edit|change|update"
+            r"|delete|remove|undo|snooze|dismiss|acknowledge|save|set up|record|log|mark|move|cancel|rename"
+            r"|turn (?:on|off)|switch|reset|confirm|tick)\b"
+            r"|^\W*(?:menu|commands?|options|features|what can (?:you|i) (?:do|ask|say|type)"
+            r"|what (?:else )?can you (?:do|help(?: me)? with)|what do you do|how (?:does|do) (?:this|it|you) work"
+            r"|how (?:do|can|should) i use (?:this|it|you|the (?:app|chatbot|assistant|system|website)|studyflow)"
+            r"|i am (?:lost|confused)|i'?m (?:lost|confused))\b")
 INTENT_RULES: tuple[tuple[str, re.Pattern], ...] = tuple((name, re.compile(rx, re.IGNORECASE)) for name, rx in (
+    ('small_talk', _SMALL_TALK_RX),
+    ('help', _HELP_RX),
     # added in version 1.3 after the feature review (December 2026): "I cannot complete my task today."
     ('cannot_finish', r"\b(can ?not|can'?t|unable to|won'?t be able to|will not be able to|couldn'?t|could not"
                       r"|didn'?t|did not|not able to|no time to)\b.*\b(complete|finish|do|make it|study|attend"
@@ -1054,7 +1073,7 @@ INTENT_RULES: tuple[tuple[str, re.Pattern], ...] = tuple((name, re.compile(rx, r
     ('sessions', r'\b(study sessions?|study blocks?|calendar|my schedule|planned sessions?|timetable|'
                  r'(saved|planned|upcoming) academic tasks?)\b'),
     ('overview', r'\b(summary|overview|progress|how am i doing|statistics|stats|status report)\b'),
-    ('help', r'\b(help|what can you do|examples?|how (do|can) i use)\b'),
+    ('help', r'\b(help|what can you do|examples?|how (do|can) i use|commands|menu|guide)\b'),
 ))
 _DEADLINE_RULE = re.compile(r'\b(deadlines?|due|assignments?|tasks?|unfinished|overdue|this week|today|'
                             r'exams?|quiz(zes)?|projects?|pending)\b', re.IGNORECASE)
@@ -1284,6 +1303,9 @@ def rule_first_intent(question: str, now: datetime) -> str | None:
     Found in testing the live site: the model read "show me this week schedule" as today's plan, "plan my study for
     today" as a 7-day plan and "which day am I busiest" as a priority question.
     """
+    for name, rule in INTENT_RULES[:2]:                  # version 1.14: greetings and help requests
+        if rule.search(question):
+            return name
     if _BUSY_DAY.search(question):
         return 'classes'
     window = _window_kind(question, now)
@@ -1483,6 +1505,193 @@ def _few(items: Sequence[str], *, max_items: int = 7) -> str:
     return text
 
 
+# ------------------------------------------------------------------ help (version 1.14)
+# "help" used to give one fixed paragraph whatever was asked. Now plain "help" gives an overview with the student's
+# own numbers, and a help request about one topic ("help with classes", "how do I snooze a reminder") gives a short
+# step-by-step guide to that topic.
+HELP_TOPICS: tuple[tuple[str, re.Pattern], ...] = tuple((name, re.compile(rx, re.IGNORECASE)) for name, rx in (
+    ('undo', r'\b(undo|revert|reverse)\b'),
+    ('reminders', r'\b(reminders?|notifications?|alerts?|snooze\w*|dismiss\w*|acknowledg\w*)\b'),
+    ('preferences', r'\b(study hours|preferences?|settings?|breaks?|study days|quiet hours|gaps?|privacy)\b'),
+    ('classes', r'\b(class(es)?|lectures?|tutorials?|fixed (events?|schedule)|events?|timetable|appointments?'
+                r'|commitments?|busy)\b'),
+    ('tasks', r'\b((?<!academic )tasks?|assignments?|deadlines?|due|exams?|quiz(zes)?|projects?|homework|essays?'
+              r'|reports?)\b'),
+    ('plan', r'\b(plan\w*|schedul\w*|study (blocks?|sessions?|time)|academic tasks?|sessions?|recommend\w*'
+             r'|free time|calendar)\b'),
+    ('priority', r'\b(priorit\w*|scores?|rank\w*|important|urgent)\b'),
+))
+HELP_TOPIC_NAMES = {'tasks': 'tasks', 'classes': 'classes', 'plan': 'planning', 'reminders': 'reminders',
+                    'priority': 'priorities', 'preferences': 'settings', 'undo': 'undo'}
+
+
+def help_topic(question: str) -> str | None:
+    """The topic a help request is about (the one with most matching words; the first listed wins a tie)."""
+    best, best_hits = None, 0
+    for name, rule in HELP_TOPICS:
+        hits = len(rule.findall(question or ''))
+        if hits > best_hits:
+            best, best_hits = name, hits
+    return best
+
+
+def _short_when(value: str) -> str:
+    return _iso_date(value).strftime('%a %d %b, %I:%M %p')
+
+
+def _task_status_line(snapshot: Mapping, tasks: Sequence[Mapping], now: datetime) -> str:
+    """'You have 5 unfinished tasks: 2 due in the next 7 days, 1 overdue. Next deadline: ...' from live data."""
+    if not tasks:
+        return 'You have **no unfinished tasks** yet. Start with “Add task Lab report due Friday 5pm”.'
+    count = int(snapshot.get('active_task_count', len(tasks)))
+    overdue = int(snapshot.get('overdue_task_count', 0))
+    week = sum(now <= _iso_date(t['deadline']) <= now + timedelta(days=7) for t in tasks)
+    parts = [f'{week} due in the next 7 days'] + ([f'{overdue} overdue'] if overdue else [])
+    text = f"You have **{count} unfinished task{'s' if count != 1 else ''}**: {', '.join(parts)}."
+    coming = sorted((t for t in tasks if _iso_date(t['deadline']) >= now), key=lambda t: t['deadline'])
+    if coming:
+        nxt = coming[0]
+        text += f" Next deadline: **#{nxt['id']} {nxt['title']}** ({_short_when(nxt['deadline'])})."
+    return text
+
+
+def _events_line(snapshot: Mapping, now: datetime) -> str:
+    soon = [e for e in snapshot.get('upcoming_fixed_events', []) if _iso_date(e['start_at']) <= now + timedelta(days=7)]
+    if not soon:
+        return 'You have **no classes or fixed events** in the next 7 days.'
+    first = soon[0]
+    return (f"You have **{len(soon)} class{'es' if len(soon) != 1 else ''} or fixed event{'s' if len(soon) != 1 else ''}"
+            f"** in the next 7 days; the next is {first['title']} ({_short_when(first['start_at'])}).")
+
+
+def _free_line(snapshot: Mapping) -> str:
+    free = sum(d['free_minutes'] for d in snapshot.get('free_study_minutes_next_7_days', []))
+    saved = len(snapshot.get('upcoming_study_sessions', []))
+    text = f'You have about **{_minutes_text(free)}** of free study time in the next 7 days'
+    return text + (f' and **{saved}** academic task{"s" if saved != 1 else ""} already planned.' if saved
+                   else ' and no academic tasks planned yet.')
+
+
+def _help_overview(tasks: Sequence[Mapping], snapshot: Mapping, now: datetime) -> str:
+    """Plain "help": what the assistant can do, with the student's own numbers and task names in the examples."""
+    top = tasks[0] if tasks else None
+    about = f"“Tell me about #{top['id']}”" if top else '“What is overdue?”'
+    fits = f"“Can I finish {top['title']} in time?”" if top else '“Can I finish all my tasks in time?”'
+    return (
+        '**Here is what I can do.** I am an offline assistant (not an LLM): every answer comes from your own '
+        'tasks, timetable and settings.\n\n'
+        f'📊 **Right now:** {_task_status_line(snapshot, tasks, now)} {_events_line(snapshot, now)}\n\n'
+        '**1. Ask about your work**\n'
+        f'- Deadlines: “What is due this week?”, “What is due on Friday?”, {about}\n'
+        '- What to do: “What should I prioritise first?”, “Help me plan my day”, “Suggest a study plan for this '
+        'week”\n'
+        f'- Time: “When am I free this week?”, “What classes do I have tomorrow?”, {fits}, “How much time should '
+        'I study each day?”, “I cannot finish my essay today”\n\n'
+        '**2. Change things by chatting** (I always show the change and wait for you to confirm)\n'
+        '- Tasks: “Add task Lab report due Friday 5pm”, “I have an exam next week”, “Move task #2 to Friday 5pm”, '
+        '“I finished the lab report”\n'
+        '- Classes and fixed events: “I have AI tutorial every Tuesday 2-4pm”, “dentist tomorrow 3-4pm”, '
+        '“cancel tomorrow\'s AI tutorial”\n'
+        '- Planned academic tasks: “skip my 8pm session”, “I studied 1 hour on the lab report”; press '
+        '**💾 Save these** under a study plan to keep it\n'
+        '- “Undo” reverses the last change you confirmed here.\n\n'
+        '**3. Step-by-step guides:** type “help with tasks”, “help with classes”, “help with planning”, '
+        '“help with reminders”, “help with priorities” or “help with settings”.\n\n'
+        'For open-ended help, configure an LLM API key and opt in.')
+
+
+def _help_guide(topic: str, tasks: Sequence[Mapping], snapshot: Mapping, now: datetime) -> str:
+    """A short guide to one topic, starting with the student's own numbers."""
+    prefs = snapshot.get('study_preferences', {})
+    if topic == 'tasks':
+        body = ('**✅ Help with tasks**\n\n' + _task_status_line(snapshot, tasks, now) + '\n\n'
+                '- **Add one:** “Add task Lab report due Friday 5pm” or “I have a Physics quiz next Monday 9am”. '
+                'On the pages: **🗂️ Manage Timetable › ✅ Task › ➕ Add task**.\n'
+                '- **Change one:** “Move task #2 to Friday 5pm”, “the essay will take 5 hours”, “make the quiz very '
+                'important”, “rename #2 to FYP draft”, “delete task #3”.\n'
+                '- **Finish one:** “I finished the lab report” or “Mark task #1 complete”.\n'
+                '- **Ask:** “What is due this week?”, “What is overdue?”, “Tell me about #1”.\n\n'
+                'Every change is shown to you first and only saved when you press **Confirm**.')
+    elif topic == 'classes':
+        gap = int(prefs.get('gap_around_fixed_events_minutes', 15))
+        body = ('**📅 Help with classes and fixed events**\n\n' + _events_line(snapshot, now) + '\n\n'
+                '- **A weekly class:** “I have AI tutorial every Tuesday 2-4pm”.\n'
+                '- **A one-off event:** “dentist tomorrow 3-4pm”.\n'
+                '- **Cancel one:** “cancel tomorrow\'s AI tutorial”.\n'
+                '- **See them:** “What classes do I have tomorrow?”, “When am I busy this week?”.\n'
+                '- On the pages: **🗂️ Manage Timetable › 📅 Fixed schedule** (add, or view and manage).\n\n'
+                f'Study time is never planned over a class or fixed event, and {gap} minutes are kept free before '
+                'and after each one.')
+    elif topic == 'plan':
+        body = ('**📆 Help with planning your study time**\n\n' + _free_line(snapshot) + '\n\n'
+                '- **One day:** “Help me plan my day” or “Plan tomorrow”. **A week:** “Suggest a study plan for '
+                'this week”.\n'
+                '- Press **💾 Save these** under a suggestion to keep its blocks; they then show on Home and in '
+                'the calendar.\n'
+                '- **Afterwards:** “I finished tonight\'s session”, “skip my 8pm session”, “move my Essay session '
+                'to 9pm”, “I studied 1 hour on the lab report”.\n'
+                '- **Check:** “Can I finish all my tasks in time?”, “When am I free this week?”.\n'
+                '- On the pages: **🗂️ Manage Timetable › 📆 Schedule Recommendation** and **🗓️ Calendar**.')
+    elif topic == 'reminders':
+        alerts = snapshot.get('upcoming_reminders', [])
+        live = (f"You have **{len(alerts)} upcoming reminder{'s' if len(alerts) != 1 else ''}**; the next is "
+                f"{alerts[0]['kind'].lower()} for {alerts[0]['task_title']} ({_short_when(alerts[0]['scheduled_at'])})."
+                if alerts else 'You have **no upcoming reminders** right now.')
+        body = ('**🔔 Help with reminders**\n\n' + live + '\n\n'
+                '- Reminders are made for you from your deadlines and saved academic tasks.\n'
+                '- When one is due it shows on **Home** (under Progress) and in **🔔 Reminder Centre**: press '
+                '**Acknowledge**, **💤 Snooze** (only lengths that end before it starts) or **✕ Dismiss**.\n'
+                '- Quiet hours and how early study reminders come are in **⚙️ Preferences & Privacy**.\n'
+                '- Ask “What reminders do I have?” to list them here.')
+    elif topic == 'priority':
+        top = tasks[0] if tasks else None
+        live = (f"Your top task now is **#{top['id']} {top['title']}** ({top['priority_level']}, "
+                f"{top['priority_score']}/100)." if top else 'You have no unfinished tasks to rank yet.')
+        body = ('**🎯 Help with priorities**\n\n' + live + '\n\n'
+                '- “What should I prioritise first?” ranks your unfinished tasks.\n'
+                '- “Why is #1 above #2?” explains the difference between two tasks.\n'
+                '- “make the quiz very important” raises a task\'s importance (you confirm it first).\n\n'
+                + SCORE_EXPLANATION)
+    elif topic == 'preferences':
+        body = ('**⚙️ Help with study hours and settings**\n\n'
+                f"Your study hours are **{prefs.get('study_start', '?')}–{prefs.get('study_end', '?')}** on "
+                f"{prefs.get('study_days', 'every day')}, with {prefs.get('break_minutes', 15)}-minute breaks and "
+                f"{prefs.get('gap_around_fixed_events_minutes', 15)} minutes kept free around fixed events.\n\n"
+                '- Change them, the reminder quiet hours and privacy options in **⚙️ Preferences & Privacy** (menu '
+                'bar).\n'
+                '- Study plans only use your study hours and study days.\n'
+                '- Ask “What are my study hours?” to check them here.')
+    else:  # undo
+        body = ('**↩️ Help with undo**\n\n'
+                '- Type “undo” to reverse the **last change you confirmed in this chat** (a task, class, event or '
+                'academic task).\n'
+                '- Only the most recent chat change can be undone. Changes made on the pages are edited there.')
+    return body + '\n\nType “help” to see everything I can do.'
+
+
+def help_answer(question: str, tasks: Sequence[Mapping], snapshot: Mapping, now: datetime) -> str:
+    topic = help_topic(question)
+    return _help_guide(topic, tasks, snapshot, now) if topic else _help_overview(tasks, snapshot, now)
+
+
+_THANKS = re.compile(r'\b(thanks?|thank|thx|tq|ty)\b', re.IGNORECASE)
+_BYE = re.compile(r'\b(bye|goodbye|see (you|ya)|good night)\b', re.IGNORECASE)
+_OKAY = re.compile(r'^\W*(ok(ay)?|alright|cool|nice|great|awesome|noted|got it)\b', re.IGNORECASE)
+
+
+def small_talk_answer(question: str, tasks: Sequence[Mapping], snapshot: Mapping, now: datetime) -> str:
+    """Version 1.14: a reply that fits a greeting, a thank-you, an "ok" or a goodbye."""
+    if _THANKS.search(question):
+        return 'You\'re welcome! 😊 Anything else? Type “help” to see everything I can do.'
+    if _BYE.search(question):
+        return 'Bye, and good luck with your studies! 📚 Come back any time to plan your day.'
+    if _OKAY.search(question):
+        return '👍 Anything else? Ask “What is due this week?” or type “help” to see everything I can do.'
+    return ('Hi! 👋 I am the StudyFlow assistant. ' + _task_status_line(snapshot, tasks, now) + ' Ask me what is '
+            'due, what to do first, or say “add Accounting quiz due Friday 5pm”. Type “help” to see everything I '
+            'can do.')
+
+
 def offline_answer(question: str, snapshot: Mapping, *, intent: str | None = None, task_hint: str = '') -> str:
     """Deterministic, data-grounded answer; never marketed as LLM output.
 
@@ -1499,27 +1708,9 @@ def offline_answer(question: str, snapshot: Mapping, *, intent: str | None = Non
     lower = english_dates(prompt).lower()
 
     if intent == 'small_talk':
-        return ('Hi! 👋 I am the StudyFlow assistant. Ask me what is due, what to do first, or say “add Accounting '
-                'quiz due Friday 5pm”. Type “help” to see everything I can do.')
-
+        return small_talk_answer(prompt, tasks, snapshot, now)
     if intent == 'help':
-        return ('**Offline assistant (not an LLM):** Ask about upcoming deadlines, priorities, '
-                'what is due on a date, today\'s plan, free study time, whether a task still fits before '
-                'its deadline, a schedule suggestion, saved academic tasks, reminders, study preferences or '
-                'a specific task, how much time to study each day, or what to do when you cannot finish a task, '
-                'or ask why one task ranks above another. Ask “What classes do I have tomorrow?” or “When am I '
-                'busy this week?” to see your timetable. You can also say “Add task Lab report due Friday 5pm”, '
-                '“I have an exam next week”, “Move task #2 to Friday 5pm”, “Mark task #1 complete” or “I finished '
-                'the lab report” (changes always ask for confirmation). After a study plan suggestion, press '
-                '**💾 Save these** to keep it.\n\n**You can also change your schedule by chatting:**\n'
-                '- Classes and fixed events: “I have AI tutorial every Tuesday 2-4pm”, “dentist tomorrow 3-4pm”, '
-                '“cancel tomorrow\'s AI tutorial”\n'
-                '- Planned academic tasks: “I finished tonight\'s session”, “skip my 8pm session”, “move my Essay session to '
-                '9pm”, “I studied 1 hour on the lab report”\n'
-                '- Tasks: “the essay will take 5 hours”, “make the quiz very important”, “rename #2 to FYP draft”, '
-                '“delete task #3”\n'
-                '- “Undo” reverses the last change you confirmed here.\n\n'
-                'For open-ended help, configure an LLM API key and opt in.')
+        return help_answer(prompt, tasks, snapshot, now)
     if intent == 'classes':
         return _classes_answer(prompt, tasks, snapshot, now)
     if intent == 'cannot_finish':
@@ -2431,6 +2622,18 @@ FOLLOW_UPS = {
     'overview': ('What should I prioritise first?', 'What is due this week?', 'Help me plan my day'),
     'reminders': ('What is due this week?', 'Help me plan my day'),
     'preferences': ('When am I free this week?', 'Suggest a study plan for this week'),
+    'small_talk': ('What is due this week?', 'Help me plan my day', 'Help'),               # version 1.14
+}
+# Version 1.14: after a help answer, offer questions about the same topic (plain "help" uses 'general')
+HELP_FOLLOW_UPS = {
+    'general': ('What is due this week?', 'Help me plan my day', 'Help with classes'),
+    'tasks': ('What is due this week?', 'What should I prioritise first?', 'Help with classes'),
+    'classes': ('When am I busy this week?', 'What classes do I have tomorrow?', 'Help with planning'),
+    'plan': ('Help me plan my day', 'Suggest a study plan for this week', 'Help with reminders'),
+    'reminders': ('What reminders do I have?', 'What is due this week?', 'Help with settings'),
+    'priority': ('What should I prioritise first?', 'Help me plan my day', 'Help with tasks'),
+    'preferences': ('What are my study hours?', 'When am I free this week?', 'Help with planning'),
+    'undo': ('What is due this week?', 'Help with tasks', 'Help me plan my day'),
 }
 AFTER_CHANGE = {
     'add_events': ('When am I busy this week?', 'Suggest a study plan for this week', 'Undo the last change'),
@@ -2444,13 +2647,21 @@ def follow_ups(intent: str, mode: str, question: str = '') -> list[str]:
     waits for a confirmation or for missing details."""
     if mode in ('confirmation', 'clarify', 'error'):
         return []
-    options = FOLLOW_UPS.get(intent, _DEFAULT_FOLLOW_UPS)
+    if intent == 'help':
+        options = HELP_FOLLOW_UPS[help_topic(question) or 'general']
+    else:
+        options = FOLLOW_UPS.get(intent, _DEFAULT_FOLLOW_UPS)
     asked = (question or '').strip().lower().rstrip('?.!')
     return [o for o in options if o.lower().rstrip('?') != asked][:3]
 
 
 def after_change_follow_ups(action: str) -> list[str]:
     return list(AFTER_CHANGE.get(action, ('Suggest a study plan for this week', 'What is due this week?', 'Undo the last change')))
+
+
+_HELP_ME = re.compile(r'^\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?help me(?:\s+to)?\s+'
+                      r'(?=(?:add|create|record|put|book|move|reschedule|postpone|push|delete|remove|cancel|mark|tick'
+                      r'|rename|make|set|change|update|undo|log|skip)\b)', re.IGNORECASE)
 
 
 def answer_question(question: str, *, now: datetime, path: str | Path | None = None,
@@ -2468,25 +2679,34 @@ def answer_question(question: str, *, now: datetime, path: str | Path | None = N
     now = _checked_now(now)
     started = perf_counter()
     proposal, source = None, 'create_task'
-    for source, propose in (
-            ('undo', lambda: propose_undo(question, last_change)),
-            ('set_status', lambda: propose_status_action(question, path=path)),
-            ('study_session', lambda: propose_session_action(question, now=now, path=path)),   # version 1.8
-            ('add_events', lambda: propose_event_action(question, now=now, path=path)),        # version 1.8
-            ('set_status', lambda: propose_done_by_name(question, history=history, path=path)),
-            ('create_task', lambda: propose_create_action(question, now=now, path=path)),
-            ('update_deadline', lambda: propose_move_action(question, now=now, history=history, path=path)),
-            ('delete', lambda: propose_delete_action(question, now=now, history=history, path=path)),  # 1.8
-            ('edit_task', lambda: propose_edit_action(question, now=now, history=history, path=path)),  # 1.8
-            ('new_commitment', lambda: propose_from_statement(question, now=now, path=path))):
-        if (proposal := propose()) is not None:
+    # Version 1.14: "help me add Accounting quiz due Friday 5pm" is the command "add Accounting quiz due Friday 5pm".
+    # When what follows "help me" is not a complete command ("help me add a task"), the help guide answers instead.
+    command = _HELP_ME.sub('', question, count=1)
+    for command in ((command, question) if command != question else (question,)):
+        for source, propose in (
+                ('undo', lambda: propose_undo(command, last_change)),
+                ('set_status', lambda: propose_status_action(command, path=path)),
+                ('study_session', lambda: propose_session_action(command, now=now, path=path)),  # version 1.8
+                ('add_events', lambda: propose_event_action(command, now=now, path=path)),       # version 1.8
+                ('set_status', lambda: propose_done_by_name(command, history=history, path=path)),
+                ('create_task', lambda: propose_create_action(command, now=now, path=path)),
+                ('update_deadline', lambda: propose_move_action(command, now=now, history=history, path=path)),
+                ('delete', lambda: propose_delete_action(command, now=now, history=history, path=path)),  # 1.8
+                ('edit_task', lambda: propose_edit_action(command, now=now, history=history, path=path)),  # 1.8
+                ('new_commitment', lambda: propose_from_statement(command, now=now, path=path))):
+            if (proposal := propose()) is not None:
+                break
+        if command != question and proposal is not None and proposal['action'] == 'clarify':
+            proposal = None                              # "help me add a task": show the guide instead
+        if proposal is not None:
             break
     # Version 1.7: the language model reads the message (None when it is off, missing or still loading). Clear
     # English commands are still handled by the rules above; the model handles the way students actually write.
     understood = nlu_understand(question)
     sure = bool(understood and understood['used'])
     by_model = False
-    if proposal is None and sure and understood['intent'] in ACTION_INTENTS:
+    chatting = any(rule.search(question) for _, rule in INTENT_RULES[:2])    # v1.14: greeting or help request
+    if proposal is None and sure and not chatting and understood['intent'] in ACTION_INTENTS:
         if (found := propose_from_understanding(understood, now=now, history=history, path=path)) is not None:
             (proposal, source), by_model = found, True
     model_intent = None

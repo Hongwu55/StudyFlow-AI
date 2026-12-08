@@ -46,7 +46,7 @@ from src.task_service import (ACTIVITY_ICONS, CATEGORIES, DO_ASSIGNMENT, OTHER_T
 APP_NAME = 'StudyFlow AI'
 PAGE_TITLE = 'MyAI Schedule'          # version 1.13: the browser tab title
 HOME_HEADING = 'AI-Powered Student Productivity and Schedule Management System'
-APP_VERSION = '1.13 (CP2 final)'
+APP_VERSION = '1.14 (CP2 final)'
 # Version 1.10: planned academic tasks are coloured by what they are for (Do assignment / Study / revise / Other).
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Do assignment': '#2563EB', 'Study / revise': '#B45309',
                 'Other task': '#0F766E', 'Deadline': '#DC2626'}
@@ -315,10 +315,11 @@ def dashboard() -> None:
     now = local_now()
     tasks = list_tasks()
     metrics = calculate_metrics(tasks, now=now)
-    # Version 1.13: the system's full name as a heading at the top of Home
-    st.markdown(f"<h2 class='home-heading' style='text-align:center;color:#1E3A8A;font-size:1.65rem;margin:0 0 .4rem 0'>"
-                f"{HOME_HEADING}</h2>", unsafe_allow_html=True)
-    st.title('🏠 Home')
+    # Version 1.13: the system's full name at the top of Home. Version 1.14: it is the page's big title, and
+    # "🏠 Home" under it is a smaller section heading.
+    st.markdown(f"<h1 class='home-heading'>{HOME_HEADING}</h1>", unsafe_allow_html=True)
+    with st.container(key='home_title'):
+        st.title('🏠 Home')
     st.caption(f'{now:%A, %d %B %Y · %I:%M %p} · Time zone: {TIME_ZONE}')
     first_visit = not st.session_state.get('seen_getting_started')
     with st.expander('👋 Getting started — how to use StudyFlow AI', expanded=first_visit and not tasks):
@@ -2206,10 +2207,17 @@ def main() -> None:
         .block-container {padding-top: 3.2rem; max-width: 1280px;}
         div[data-testid="stMetric"] {border: 1px solid #E5EAF3; padding: .7rem; border-radius: .75rem;}
         [data-testid="stSidebar"] {background: #F5F8FC;}
+        /* Version 1.14: the system's name is the big title of Home; "Home" under it is smaller */
+        h1.home-heading {text-align: center; color: #1E3A8A; font-size: 2.75rem; font-weight: 800;
+                         line-height: 1.2; margin: .3rem 0 .6rem 0; padding: 0 0 .6rem 0;
+                         border-bottom: 3px solid #DBEAFE;}
+        .st-key-home_title h1 {font-size: 1.5rem; padding: .3rem 0 0 0;}
         /* Version 1.3: phones and narrow windows -- less padding, smaller headings, readable tables */
         @media (max-width: 640px) {
             .block-container {padding: 3rem .6rem 2rem .6rem;}
             h1 {font-size: 1.55rem !important;}
+            h1.home-heading {font-size: 1.7rem !important;}
+            .st-key-home_title h1 {font-size: 1.2rem !important;}
             h2, h3 {font-size: 1.15rem !important;}
             div[data-testid="stMetric"] {padding: .45rem;}
             div[data-testid="stMetricValue"] {font-size: 1.4rem;}
