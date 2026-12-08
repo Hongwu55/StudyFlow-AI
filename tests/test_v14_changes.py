@@ -253,7 +253,7 @@ def test_menu_has_six_sections_with_technical_last(ui):
     bar.append(menu_popover(app).proto.popover.label)                    # Manage Timetable (version 1.13)
     options = sorted(bar, key=lambda label: SECTIONS.index(label))
     assert options == list(SECTIONS) == ['🏠 Home', '🗂️ Manage Timetable', '💬 AI Chatbot', '🔔 Reminder Centre',
-                       '⚙️ Preferences & Privacy', '🛠️ Technical']
+                       '⚙️ Preferences & Privacy', '🛠️ Explainability']
 
 
 def test_manage_timetable_overview_opens_each_feature_and_home_button_returns(ui):
@@ -276,7 +276,7 @@ def test_manage_timetable_overview_opens_each_feature_and_home_button_returns(ui
 def test_technical_section_holds_priority_and_evaluation(ui):
     _, start = ui
     app = start()
-    open_section(app, '🛠️ Technical')
+    open_section(app, '🛠️ Explainability')
     labels = [b.label for b in app.button]
     assert {'Open Priority Recommendations →', 'Open Productivity Insights →', 'Open Evaluation Centre →'} <= set(labels)
     next(b for b in app.button if b.label == 'Open Evaluation Centre →').click().run()

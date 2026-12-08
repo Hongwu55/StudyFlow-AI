@@ -1,6 +1,6 @@
 """Optional demo data for presentations and usability sessions. Existing data is never erased.
 
-Run: python seed_demo.py   (or use "Load sample demo records" in the app's 🛠️ Technical section)
+Run: python seed_demo.py   (or use "Load sample demo records" in the app's 🛠️ Explainability section)
 All records are fictional and contain no personal information.
 """
 from __future__ import annotations

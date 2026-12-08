@@ -46,7 +46,7 @@ from src.task_service import (ACTIVITY_ICONS, CATEGORIES, DO_ASSIGNMENT, OTHER_T
 APP_NAME = 'StudyFlow AI'
 PAGE_TITLE = 'MyAI Schedule'          # version 1.13: the browser tab title
 HOME_HEADING = 'AI-Powered Student Productivity and Schedule Management System'
-APP_VERSION = '1.14 (CP2 final)'
+APP_VERSION = '1.15 (CP2 final)'
 # Version 1.10: planned academic tasks are coloured by what they are for (Do assignment / Study / revise / Other).
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Do assignment': '#2563EB', 'Study / revise': '#B45309',
                 'Other task': '#0F766E', 'Deadline': '#DC2626'}
@@ -137,7 +137,7 @@ def deadline_label(task: dict, now: datetime) -> str:
 # Version 1.4: the sidebar menu has seven sections. Two sections group several pages and open on an overview.
 HOME = '🏠 Home'
 TIMETABLE = '🗂️ Manage Timetable'
-TECHNICAL = '🛠️ Technical'
+TECHNICAL = '🛠️ Explainability'   # version 1.15: was '🛠️ Technical'
 SECTION_PAGES = {
     TIMETABLE: ('✅ Task Management', '📅 Fixed Schedule', '📆 Schedule Recommendations', '🗓️ Weekly Calendar'),
     TECHNICAL: ('🧠 Priority Recommendations', '📈 Productivity Insights', '🔬 Evaluation Centre'),
@@ -299,7 +299,7 @@ GETTING_STARTED = dedent('''
     1. **Add your classes** in 📅 Fixed Schedule (they can repeat weekly). StudyFlow never plans study over them.
     2. **Add tasks** in ✅ Task Management — assignments, exams, projects or personal activities — with a deadline
        and a time estimate.
-    3. **See what to do first** on this Home page (the 🛠️ Technical section explains each rank).
+    3. **See what to do first** on this Home page (the 🛠️ Explainability section explains each rank).
     4. **Plan your study time** in 📆 Schedule Recommendations (📝 do assignment, 📖 study / revise), then keep or
        edit the suggestions, and check them in 🗓️ Weekly Calendar.
     5. **Ask the assistant** in the panel on the left (it stays there on every page), e.g. “Help me plan my day”
@@ -1086,7 +1086,7 @@ def day_summary(timeline: dict, day: date, now: datetime) -> str:
     planned = ' · '.join(f'{counts[k]} {k.lower()}' for k in (DO_ASSIGNMENT, STUDY_REVISE, OTHER_TASK) if counts[k])
     return (f"{counts['Class / event']} class(es) or event(s) · " + (planned or 'no academic tasks planned')
             + f" · {counts['Deadline']} deadline(s) · study time left: {left}."
-            + (' The orange line is now.' if day == now.date() else '')
+            + (' The orange line represents the current time.' if day == now.date() else '')
             + ' Green is spare time (the gap around classes is left out). Hover for details.')
 
 
@@ -1892,7 +1892,7 @@ def _hours(minutes: int) -> str:
 
 
 def technical_overview() -> None:
-    st.title('🛠️ Technical')
+    st.title(TECHNICAL)
     st.caption('How StudyFlow ranks your tasks, your productivity figures, and tools used to test and evaluate '
                'the system. Most students do not need this section day to day.')
     demo_records_box()
@@ -1951,7 +1951,7 @@ def section_page(section: str) -> None:
 
 
 def menu_options(section: str) -> dict[str, tuple[str, dict]]:
-    """Version 1.12: the drop-down of the Technical section: label → (page, widget state to set)."""
+    """Version 1.12: the drop-down of the Explainability section (called Technical before version 1.15): label → (page, widget state to set)."""
     return {'📋 Overview': (TECHNICAL, {}), **{p: (p, {}) for p in SECTION_PAGES[TECHNICAL]}}
 
 
@@ -2048,7 +2048,7 @@ def menu_bar(section: str) -> None:
         st.caption(' › '.join(['Home', section] + ([sub] if sub != OVERVIEW else [])))
 
 
-# Version 1.4: seven menu sections in the order a student uses them; the technical section is last.
+# Version 1.4: seven menu sections in the order a student uses them; the Explainability section is last.
 PAGES = {
     HOME: dashboard,
     '✅ Task Management': task_management,

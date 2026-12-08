@@ -2,14 +2,14 @@
 
 Version 1.4 groups pages into menu sections, and a switch at the top of a grouped section selects one of its
 pages. Version 1.12 moved the menu from the sidebar to a bar at the top of every page: single pages are buttons and
-Technical is a drop-down (st.menu_button) that starts with "📋 Overview". Version 1.13 made Manage Timetable a pop-over
+Explainability (called Technical before version 1.15) is a drop-down (st.menu_button) that starts with "📋 Overview". Version 1.13 made Manage Timetable a pop-over
 with four items (Task, Fixed schedule, Schedule Recommendation, Calendar); Task and Fixed schedule show their own
 choices next to them.
 """
 from __future__ import annotations
 
 TIMETABLE = '🗂️ Manage Timetable'
-TECHNICAL = '🛠️ Technical'
+TECHNICAL = '🛠️ Explainability'   # version 1.15: was '🛠️ Technical'
 SECTION_PAGES = {
     TIMETABLE: ('✅ Task Management', '📅 Fixed Schedule', '📆 Schedule Recommendations', '🗓️ Weekly Calendar'),
     TECHNICAL: ('🧠 Priority Recommendations', '📈 Productivity Insights', '🔬 Evaluation Centre'),

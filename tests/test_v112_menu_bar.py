@@ -4,7 +4,7 @@
   actions (Add task, Plan study, Add class, My week) are in the Manage Timetable drop-down (reworked in version 1.13).
 - The left panel holds only the assistant (on every page except the full 💬 AI Chatbot page).
 - Home reminders sit under Progress.
-- The test tasks and the feedback questionnaire link are gone; "Load sample demo records" is in 🛠️ Technical.
+- The test tasks and the feedback questionnaire link are gone; "Load sample demo records" is in 🛠️ Explainability (called Technical before v1.15).
 """
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ def test_full_chat_page_has_no_second_copy_in_the_panel(ui):
 def test_demo_records_load_from_technical(ui):
     db, start = ui
     app = start()
-    open_section(app, '🛠️ Technical')
+    open_section(app, '🛠️ Explainability')
     assert any('Sample demo records' in m.value for m in app.markdown)
     assert any('version' in c.value for c in app.caption)
     app.button(key='load_demo').click().run()
