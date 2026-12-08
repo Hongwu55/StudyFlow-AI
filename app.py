@@ -20,7 +20,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from src.calendar_service import calendar_items, day_agenda, ics_export
+from src.calendar_service import calendar_items, day_agenda, day_timeline, ics_export
 from src.chatbot_service import (ChatbotError, after_change_follow_ups, answer_question, apply_action,
                                  is_local_endpoint, llm_settings, pending_summary, schedule_preview)
 from src.data_service import export_all_data, reset_all_data
@@ -33,17 +33,17 @@ from src.priority_service import HIGH_THRESHOLD, MEDIUM_THRESHOLD, WEIGHTS, rank
 from src.reminder_service import (SNOOZE_OPTIONS, due_reminders, get_reminder_settings,
                                   is_quiet_hour, list_reminders, respond_to_reminder,
                                   set_reminder_settings, sync_reminders)
-from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, daily_limit, delete_study_block, done_minutes,
+from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, daily_limit, delete_study_block, done_minutes, event_gap,
                                     generate_schedule, list_study_blocks, reschedule_study_block,
                                     save_study_blocks, set_block_done)
 from src import browser_backup, nlu_service, public_mode
 from src.security import attempt_unlock, configured_passcode, lockout_remaining
 from src.storage import TIME_ZONE, init_db, local_now, record_activity, set_database_resolver
-from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_task, delete_tasks,
+from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_task, delete_tasks, due_soon,
                               find_duplicates, get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
-APP_VERSION = '1.8 (CP2 final)'
+APP_VERSION = '1.9 (CP2 final)'
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Study session': '#2563EB', 'Deadline': '#DC2626'}
 DATA_ERRORS = (ValueError, LookupError, sqlite3.Error)
 
@@ -313,12 +313,18 @@ def dashboard() -> None:
 
     left, right = st.columns([3, 2])
     with left:
-        st.subheader("📌 Today's schedule")
-        today_items = day_agenda(calendar_items(start=now.date(), days=1, now=now), now.date())
-        if today_items:
-            show_table(agenda_rows(today_items))
-        else:
-            st.caption('Nothing scheduled today.')
+        head, toggle = st.columns([3, 2], vertical_alignment='bottom')
+        head.subheader("📌 Today's schedule")
+        view = toggle.segmented_control('Show today as', ['📊 Chart', '📋 List'], default='📊 Chart',
+                                        key='today_view', label_visibility='collapsed')
+        if view == '📋 List':
+            today_items = day_agenda(calendar_items(start=now.date(), days=1, now=now), now.date())
+            if today_items:
+                show_table(agenda_rows(today_items))
+            else:
+                st.caption('Nothing scheduled today.')
+        else:   # version 1.9: today as a timeline chart (the default)
+            show_day_chart(now.date(), now, key='home_day_chart')
         today_blocks = [b for b in list_study_blocks() if datetime.fromisoformat(b['start_at']).date() == now.date()
                         and b['status'] != 'Completed']
         started = [b for b in today_blocks if datetime.fromisoformat(b['start_at']) <= now]
@@ -391,6 +397,20 @@ def dashboard() -> None:
         c.metric('Overdue', metrics['overdue'])
         if metrics['overdue']:
             st.warning(f"🔴 {metrics['overdue']} overdue task(s) need attention.")
+        # Version 1.9: name the tasks behind the counts, soonest first
+        soon = due_soon(tasks, now=now)
+        if soon['overdue'] or soon['next_days']:
+            with st.container(border=True, key='due_soon_list'):
+                st.markdown('**⏰ Coming up**')
+                lines = [f"🔴 **{t['title']}** — {when_due(t, now)} (overdue)" for t in soon['overdue'][:3]]
+                lines += [f"{deadline_label(t, now).split()[0]} **{t['title']}** — {when_due(t, now)}"
+                          for t in soon['next_days'][:7]]
+                st.markdown('\n'.join('- ' + line for line in lines))
+                hidden = max(0, len(soon['overdue']) - 3) + max(0, len(soon['next_days']) - 7)
+                if hidden:
+                    st.caption(f'… and {hidden} more in Task Management.')
+        else:
+            st.caption('Nothing is due in the next 7 days.')
         st.subheader('🔔 Reminders')
         config = get_reminder_settings()
         reminders_due = due_reminders(now=now)
@@ -623,9 +643,10 @@ def schedule_recommendations() -> None:
     days_text = ', '.join(WEEKDAY_NAMES[int(c)] for c in preferences.get('study_days') or '0123456')
     limit = daily_limit(preferences)
     st.write(f"**Study hours:** {preferences['study_start']}–{preferences['study_end']} on {days_text} · "
-             f"**Break:** {preferences['break_minutes']} min · **Daily limit:** "
+             f"**Break:** {preferences['break_minutes']} min · **Gap around classes:** "
+             f"{event_gap(preferences)} min · **Daily limit:** "
              + (f'{limit / 60:g} h of study per day' if limit else 'none')
-             + ' · fixed events and saved sessions are treated as busy.')
+             + ' · fixed events (with the gap before and after) and saved sessions are treated as busy.')
     missed = missed_sessions(now)
     if missed:
         with st.container(border=True):
@@ -813,6 +834,105 @@ def calendar_chart(items: list[dict], start: date, days: int) -> alt.Chart:
     return (bars + labels_layer + diamonds).properties(height=max(300, 70 * days))
 
 
+# Version 1.9: one day as a timeline chart (Home page and the daily agenda of the Weekly Calendar).
+LANE_COLOURS = {'Class / event': '#94A3B8', 'Study session': '#2563EB', 'Free to study': '#86EFAC',
+                'Deadline': '#DC2626'}
+LANE_TEXT = {'Class / event': '#1E293B', 'Study session': '#FFFFFF', 'Free to study': '#14532D'}
+
+
+def _fit_label(title: str, hours: float) -> str:
+    """Shorten a bar label to what fits in a bar of that many hours (about 5 characters an hour)."""
+    room = int(hours * 5)
+    if room < 4:
+        return ''
+    return title if len(title) <= room else title[:room - 1].rstrip() + '…'
+
+
+def day_chart(timeline: dict, day: date, now: datetime) -> alt.LayerChart:
+    """Classes, study sessions, free study time and deadlines of one day on a single time axis."""
+    rows = []
+    for r in timeline['rows']:
+        s, e = r['start'], r['end']
+        start_h = s.hour + s.minute / 60
+        deadline = r['lane'] == 'Deadline'
+        end_h = start_h if deadline else (e.hour + e.minute / 60 if e.date() == s.date() else 24.0)
+        name = hours_text((e - s).total_seconds() // 60) if r['lane'] == 'Free to study' else r['title']
+        rows.append({'Lane': r['lane'], 'Start': start_h, 'End': end_h, 'Title': r['title'], 'Detail': r['detail'],
+                     'Name': name, 'When': f'{s:%I:%M %p}' if deadline else f'{s:%I:%M %p} – {e:%I:%M %p}'})
+    frame = pd.DataFrame(rows, columns=['Lane', 'Start', 'End', 'Title', 'Detail', 'Name', 'When'])
+    study_start = time.fromisoformat(timeline['study_start'])
+    study_end = time.fromisoformat(timeline['study_end'])
+    lo = max(0, min([study_start.hour] + [floor(v) for v in frame['Start']]))
+    hi = min(24, max([ceil(study_end.hour + study_end.minute / 60)]     # room after a deadline for its ◆
+                     + [ceil(v + (0.4 if lane == 'Deadline' else 0)) for v, lane in zip(frame['End'], frame['Lane'])]))
+    hi = max(hi, lo + 1)
+    frame['Label'] = [_fit_label(t, e - s) for t, s, e in zip(frame['Name'], frame['Start'], frame['End'])]
+    frame['Mid'] = (frame['Start'] + frame['End']) / 2
+    lanes = list(LANE_COLOURS)
+    y = alt.Y('Lane:N', sort=lanes, scale=alt.Scale(domain=lanes), title=None,
+              axis=alt.Axis(labelFontSize=12, labelLimit=140))
+    x = alt.X('Start:Q', scale=alt.Scale(domain=[lo, hi]), title='Time of day (MYT)',
+              axis=alt.Axis(values=list(range(lo, hi + 1)), labelExpr=(
+                  "datum.value == 0 || datum.value == 24 ? '12 AM' : datum.value == 12 ? '12 PM' : "
+                  "datum.value < 12 ? datum.value + ' AM' : (datum.value - 12) + ' PM'"),
+                  grid=True, gridColor='#E2E8F0'))
+    tooltip = ['Lane', 'Title', 'When', 'Detail']
+    colour = alt.Color('Lane:N', scale=alt.Scale(domain=lanes, range=list(LANE_COLOURS.values())), legend=None)
+    base = alt.Chart(frame).encode(y=y, color=colour, tooltip=tooltip)
+    bars = base.transform_filter(alt.datum.Lane != 'Deadline').mark_bar(
+        cornerRadius=4, height={'band': 0.7}, stroke='white', strokeWidth=2).encode(x=x, x2='End:Q')
+    texts = [alt.Chart(frame).transform_filter((alt.datum.Lane == lane) & (alt.datum.Label != '')).mark_text(
+        fontSize=11, fontWeight='bold', color=ink).encode(
+        x=alt.X('Mid:Q', scale=alt.Scale(domain=[lo, hi])), y=y, text='Label:N', tooltip=tooltip)
+        for lane, ink in LANE_TEXT.items()]
+    diamonds = base.transform_filter(alt.datum.Lane == 'Deadline').mark_point(
+        shape='diamond', size=190, filled=True, opacity=1).encode(x=x)
+    layers = [bars, *texts, diamonds]
+    now_h = now.hour + now.minute / 60
+    if day == now.date() and lo <= now_h <= hi:
+        marker = pd.DataFrame({'Start': [now_h], 'Text': [f'Now {now:%I:%M %p}']})
+        layers.append(alt.Chart(marker).mark_rule(color='#0F172A', strokeDash=[4, 3], size=1.5).encode(
+            x=alt.X('Start:Q', scale=alt.Scale(domain=[lo, hi]))))
+        layers.append(alt.Chart(marker).mark_text(align='left', baseline='top', dx=4, dy=2, fontSize=11,
+                                                  color='#0F172A').encode(
+            x=alt.X('Start:Q', scale=alt.Scale(domain=[lo, hi])), y=alt.value(0), text='Text:N'))
+    return alt.layer(*layers).properties(height=230)
+
+
+def show_day_chart(day: date, now: datetime, *, key: str) -> None:
+    """The day chart with a one-line summary under it (version 1.9)."""
+    timeline = day_timeline(day=day, now=now)
+    if not timeline['rows']:
+        st.caption(f'Nothing on {day:%A %d %B} and no study time left within your study hours.')
+        return
+    st.altair_chart(day_chart(timeline, day, now), width='stretch', key=key)
+    counts = {lane: sum(r['lane'] == lane for r in timeline['rows']) for lane in ('Class / event', 'Study session',
+                                                                                   'Deadline')}
+    free, opened = timeline['free_minutes'], timeline['open_minutes']
+    left = hours_text(free) if free else 'none'
+    if free < opened:
+        left += f' (your daily study limit; the green slots add up to {hours_text(opened)})'
+    st.caption(f"{counts['Class / event']} class(es) or event(s) · {counts['Study session']} study session(s) · "
+               f"{counts['Deadline']} deadline(s) · study time left: {left}."
+               + (' The dashed line is now.' if day == now.date() else '')
+               + ' Green is free time you can still study in (the gap around classes is left out). Hover for details.')
+
+
+def hours_text(minutes: int) -> str:
+    """95 -> '1 h 35 min', 120 -> '2 h', 45 -> '45 min'."""
+    h, m = divmod(int(minutes), 60)
+    return ' '.join(part for part in (f'{h} h' if h else '', f'{m} min' if m else '') if part) or '0 min'
+
+
+def when_due(task: dict, now: datetime) -> str:
+    """'Thu 10 Dec, 05:00 PM · in 2 days' (version 1.9)."""
+    due = datetime.fromisoformat(task['deadline'])
+    days = (due.date() - now.date()).days
+    rel = ('today' if days == 0 else 'tomorrow' if days == 1 else f'in {days} days' if days > 1
+           else 'yesterday' if days == -1 else f'{-days} days ago')
+    return f'{due:%a %d %b, %I:%M %p} · {rel}'
+
+
 def weekly_calendar() -> None:
     now = local_now()
     st.title('🗓️ Weekly calendar')
@@ -846,6 +966,7 @@ def weekly_calendar() -> None:
     chosen = st.radio('Daily agenda', day_options, index=default, horizontal=True,
                       format_func=lambda d: d.strftime('%a %d'))
     agenda = day_agenda(items, chosen)
+    show_day_chart(chosen, now, key='calendar_day_chart')     # version 1.9
     if agenda:
         show_table(agenda_rows(agenda))
     else:
@@ -1393,6 +1514,10 @@ def preferences_page() -> None:
         end = c2.time_input('Latest study time', key='pref_end')
         break_mins = c3.number_input('Break between study blocks (min)', min_value=0, max_value=120,
                                      value=prefs['break_minutes'], step=5)
+        gap_mins = st.number_input('Gap before and after classes and fixed events (min)', min_value=0,
+                                   max_value=120, value=int(prefs.get('event_gap_minutes', 15)), step=5,
+                                   help='Study is not planned straight before or after a class, so you have time '
+                                        'to get there, get back and rest. Default 15 minutes.')
         saved_days = [WEEKDAY_NAMES[int(c)] for c in prefs.get('study_days') or '0123456']
         d1, d2 = st.columns([2, 1])
         days = d1.multiselect('Study days', WEEKDAY_NAMES, default=saved_days,
@@ -1406,7 +1531,7 @@ def preferences_page() -> None:
             try:
                 set_preferences(study_start=start, study_end=end, break_minutes=int(break_mins),
                                 study_days=''.join(str(WEEKDAY_NAMES.index(d)) for d in days),
-                                max_daily_minutes=int(round(hours * 60)))
+                                max_daily_minutes=int(round(hours * 60)), event_gap_minutes=int(gap_mins))
             except DATA_ERRORS as exc:
                 st.error(str(exc))
             else:

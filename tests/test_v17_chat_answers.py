@@ -86,7 +86,7 @@ def test_week_schedule_shows_classes_and_tasks_per_day(db_path, monkeypatch):
 def test_free_time_is_a_timeline_of_slots(db_path):
     event(db_path, 'AI tutorial', 1, 14, 16)
     text = ask('When am I free tomorrow?', db_path)['text']
-    assert '**Tue 08 Dec:** 08:00 AM–02:00 PM, 04:00 PM–10:00 PM (12 h)' in text
+    assert '**Tue 08 Dec:** 08:00 AM–01:45 PM, 04:15 PM–10:00 PM (11 h 30 min)' in text   # 15-min gap (v1.9)
     assert 'at most 4 h' in text                                   # the default daily study limit
     week = ask('When am I free?', db_path)['text']
     assert week.count('\n- **') == 7 and '**Mon 07 Dec (today):** 09:00 AM–10:00 PM' in week
@@ -98,7 +98,7 @@ def test_free_slots_skip_events_sessions_and_short_gaps():
     events = [{'start_at': at(9), 'end_at': at(11)}, {'start_at': at(11, 10), 'end_at': at(12)}]
     blocks = [{'start_at': at(20), 'end_at': at(22)}]
     day = free_study_minutes(now=NOW, days=1, preferences=prefs, events=events, blocks=blocks)[0]
-    assert [(s['start_at'][11:], s['end_at'][11:], s['minutes']) for s in day['slots']] == [('12:00', '20:00', 480)]
+    assert [(s['start_at'][11:], s['end_at'][11:], s['minutes']) for s in day['slots']] == [('12:15', '20:00', 465)]
 
 
 def test_plan_for_today_plans_today_only(db_path, monkeypatch):

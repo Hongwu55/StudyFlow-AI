@@ -61,6 +61,25 @@ def test_every_page_renders_with_demo_data(ui_db):
         assert app.title, page
 
 
+def test_home_names_tasks_due_soon_and_charts_today(ui_db):
+    """Version 1.9: the tasks behind 'Due in 7 days' are listed, and today is a chart (or a list)."""
+    from datetime import timedelta
+    from src.storage import local_now
+    from src.task_service import create_task
+    seed(path=ui_db)
+    create_task(title='Version 19 check quiz', description='', category='Assignment',
+                deadline=(local_now() + timedelta(days=2)).replace(second=0, microsecond=0),
+                estimated_minutes=60, importance=4, difficulty=3, path=ui_db)
+    app = start()
+    text = ' '.join(m.value for m in app.markdown)
+    assert '⏰ Coming up' in text and 'Version 19 check quiz' in text and 'in 2 days' in text
+    assert app.segmented_control[0].value == '📊 Chart'
+    charts = app.get('vega_lite_chart')
+    assert charts or any('Nothing on' in c.value for c in app.caption)
+    app.segmented_control[0].set_value('📋 List').run()
+    assert not app.exception
+
+
 def test_empty_database_pages_show_guidance(ui_db):
     app = start()
     for page in app.sidebar.radio[0].options:     # each section, including the two overview pages

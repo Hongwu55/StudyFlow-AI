@@ -177,6 +177,7 @@ def student_snapshot(*, now: datetime, path: str | Path | None = None,
             'study_start': prefs['study_start'],
             'study_end': prefs['study_end'],
             'break_minutes': int(prefs['break_minutes']),
+            'gap_around_fixed_events_minutes': int(prefs.get('event_gap_minutes', 15)),
             'study_days': ', '.join(WEEKDAY_NAMES[int(c)] for c in prefs.get('study_days') or '0123456'),
         },
     }
@@ -1354,8 +1355,8 @@ def _free_time_answer(prompt: str, snapshot: Mapping, now: datetime) -> str:
             + (f'\n\nYour daily study limit (Preferences) allows at most {_minutes_text(max(capped))} of study on '
                f'{"that day" if len(chosen) == 1 else "each day"}, so you can study {_minutes_text(total)} in total.'
                if capped else f'\n\nIn total {_minutes_text(total)} of study time is free.')
-            + ' Classes, fixed events and saved study sessions are already left out. Say “plan my day” to fill the '
-            'free time with study blocks.')
+            + ' Classes and fixed events (with the gap you keep before and after them) and saved study sessions '
+              'are already left out. Say “plan my day” to fill the free time with study blocks.')
 
 
 def _classes_window(prompt: str, now: datetime) -> tuple[datetime, datetime, str]:
@@ -1608,7 +1609,8 @@ def offline_answer(question: str, snapshot: Mapping, *, intent: str | None = Non
     if intent == 'preferences':
         p = snapshot['study_preferences']
         return (f"Preferred study hours: {p['study_start']}–{p['study_end']} MYT on {p.get('study_days', 'every day')}; "
-                f"break: {p['break_minutes']} minutes. Change them in Preferences & Privacy.")
+                f"break: {p['break_minutes']} minutes; {p.get('gap_around_fixed_events_minutes', 15)} minutes kept "
+                "free before and after each class or fixed event. Change them in Preferences & Privacy.")
     if intent == 'sessions':
         items = snapshot.get('upcoming_study_sessions', [])
         if not items:

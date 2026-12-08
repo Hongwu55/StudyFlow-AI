@@ -184,6 +184,10 @@ def init_db(path: str | Path | None = None) -> None:
         if 'max_daily_minutes' not in columns:
             conn.execute('ALTER TABLE preferences ADD COLUMN max_daily_minutes INTEGER NOT NULL DEFAULT 240 '
                          'CHECK(max_daily_minutes BETWEEN 0 AND 1440)')
+        # Version 1.9: minutes kept free before and after each fixed event (time to get to and from a class).
+        if 'event_gap_minutes' not in columns:
+            conn.execute('ALTER TABLE preferences ADD COLUMN event_gap_minutes INTEGER NOT NULL DEFAULT 15 '
+                         'CHECK(event_gap_minutes BETWEEN 0 AND 120)')
         # Version 1.4: a saved study session can be marked as done; its minutes then count as completed work.
         columns = {row[1] for row in conn.execute('PRAGMA table_info(study_blocks)')}
         if 'completed_at' not in columns:

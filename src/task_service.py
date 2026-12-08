@@ -237,12 +237,22 @@ def delete_tasks(task_ids: list[int] | tuple[int, ...], *, now: datetime | None 
     return len(ids)
 
 
+def due_soon(tasks: list[dict], *, now: datetime, days: int = 7) -> dict[str, list[dict]]:
+    """Version 1.9: the unfinished tasks behind the Home page counts, soonest first:
+    {'overdue': [...], 'next_days': [... due from now up to ``days`` days ahead]}."""
+    if now.tzinfo is not None:
+        raise ValueError('now must be local naive datetime.')
+    active = sorted((t for t in tasks if t['status'] != 'Completed'), key=lambda t: (t['deadline'], t['id']))
+    return {'overdue': [t for t in active if datetime.fromisoformat(t['deadline']) < now],
+            'next_days': [t for t in active
+                          if now <= datetime.fromisoformat(t['deadline']) <= now + timedelta(days=days)]}
+
+
 def calculate_metrics(tasks: list[dict], *, now: datetime) -> dict[str, int]:
     if now.tzinfo is not None:
         raise ValueError('now must be local naive datetime.')
     active = [task for task in tasks if task['status'] != 'Completed']
-    overdue = [task for task in active if datetime.fromisoformat(task['deadline']) < now]
-    next_week = [task for task in active
-                 if now <= datetime.fromisoformat(task['deadline']) <= now + timedelta(days=7)]
+    soon = due_soon(tasks, now=now)
+    overdue, next_week = soon['overdue'], soon['next_days']
     return {'total': len(tasks), 'active': len(active), 'completed': len(tasks) - len(active),
             'overdue': len(overdue), 'due_next_7_days': len(next_week)}

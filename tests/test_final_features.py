@@ -121,9 +121,13 @@ def test_free_study_minutes_subtracts_events_and_sessions(db_path):
     prefs = {'study_start': '08:00', 'study_end': '22:00', 'break_minutes': 15}
     events = [{'start_at': at(0, 9).isoformat(timespec='minutes'), 'end_at': at(0, 11).isoformat(timespec='minutes')}]
     blocks = [{'start_at': at(0, 13).isoformat(timespec='minutes'), 'end_at': at(0, 14).isoformat(timespec='minutes')}]
-    days = free_study_minutes(now=NOW, days=2, preferences=prefs, events=events, blocks=blocks)
+    days = free_study_minutes(now=NOW, days=2, preferences={**prefs, 'event_gap_minutes': 0}, events=events,
+                              blocks=blocks)
     assert days[0]['window_minutes'] == 14 * 60 and days[0]['busy_minutes'] == 180
     assert days[0]['free_minutes'] == 14 * 60 - 180 and days[1]['free_minutes'] == 14 * 60
+    # version 1.9: by default 15 minutes before and after the event are not free study time either
+    days = free_study_minutes(now=NOW, days=1, preferences=prefs, events=events, blocks=blocks)
+    assert days[0]['busy_minutes'] == 180 + 30
 
 
 def test_save_records_acceptance_statistics(db_path):

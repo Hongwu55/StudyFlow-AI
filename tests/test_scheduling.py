@@ -48,8 +48,10 @@ def test_fixed_events_and_study_hours(db_path):
                  end_at=datetime(2026,12,1,12),path=db_path)
     task(db_path,duration=60)
     blocks=plan(db_path)['blocks']
-    assert blocks[0]['start_at']=='2026-12-01T12:00'
-    assert blocks[0]['end_at']=='2026-12-01T13:00'
+    assert blocks[0]['start_at']=='2026-12-01T12:15'      # version 1.9: 15 minutes kept free after the class
+    assert blocks[0]['end_at']=='2026-12-01T13:15'
+    set_preferences(study_start=time(9),study_end=time(17),break_minutes=15,event_gap_minutes=0,path=db_path)
+    assert plan(db_path)['blocks'][0]['start_at']=='2026-12-01T12:00'
 
 
 def test_breaks_between_chunks(db_path):

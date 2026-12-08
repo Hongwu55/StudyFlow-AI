@@ -17,19 +17,21 @@ factor's contribution. Workload is counted with binary search over sorted deadli
 
 ## 2. Personalised schedule recommendation (FR4) — `src/scheduling_service.py`
 Inputs: open tasks with remaining minutes (estimate minus future saved sessions), fixed events, saved sessions,
-study window, break length, horizon (1–14 days), maximum block length (15–240 min), current time.
+study window, break length, gap around fixed events (version 1.9, default 15 min), horizon (1–14 days), maximum
+block length (15–240 min), current time.
 
 ```
 order tasks:  priority → by score;  deadline (EDF) → by deadline, score;  auto → run both
 for each task in order:
     while minutes remain:
         slot ← earliest start on the 15-minute grid (from now, within study hours, before deadline and horizon)
-               that is not inside a fixed event or within <break> minutes of another session
+               that is not inside a fixed event or within <gap> minutes of one (before or after),
+               nor within <break> minutes of another session
         length ← min(max block, remaining, free time until the next busy interval) rounded to 15 min
         if no slot: record task as unscheduled with the reason; stop
 auto: keep the priority plan unless EDF leaves strictly fewer minutes unscheduled
 ```
-Busy time (events + sessions widened by the break) is merged into sorted disjoint intervals; the search jumps over
+Busy time (events widened by the gap, sessions widened by the break) is merged into sorted disjoint intervals; the search jumps over
 busy intervals using binary search. Every saved block is re-validated in one transaction (all-or-nothing).
 
 ## 3. Adaptive reminders (FR3) — `src/reminder_service.py`

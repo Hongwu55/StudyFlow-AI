@@ -14,7 +14,8 @@ STUDY_PRESETS = {
 }
 
 
-DEFAULT_DAILY_MINUTES = 240   # version 1.4: at most 4 hours of planned study per day unless the student changes it
+DEFAULT_DAILY_MINUTES = 240
+DEFAULT_EVENT_GAP_MINUTES = 15   # version 1.9: kept free before and after each class or fixed event   # version 1.4: at most 4 hours of planned study per day unless the student changes it
 
 
 def get_preferences(*, path: str | Path | None = None) -> dict:
@@ -22,17 +23,22 @@ def get_preferences(*, path: str | Path | None = None) -> dict:
         prefs = dict(conn.execute('SELECT * FROM preferences WHERE id=1').fetchone())
     prefs.setdefault('study_days', '0123456')
     prefs.setdefault('max_daily_minutes', DEFAULT_DAILY_MINUTES)
+    prefs.setdefault('event_gap_minutes', DEFAULT_EVENT_GAP_MINUTES)
     return prefs
 
 
 def set_preferences(*, study_start: time, study_end: time,
                     break_minutes: int, study_days: str | None = None,
-                    max_daily_minutes: int | None = None,
+                    max_daily_minutes: int | None = None, event_gap_minutes: int | None = None,
                     path: str | Path | None = None) -> None:
     """``study_days`` lists weekday digits (0 = Monday); None keeps the saved days.
 
     ``max_daily_minutes`` (version 1.4) caps planned study per day; 0 means no limit and None keeps the saved value.
+    ``event_gap_minutes`` (version 1.9) is kept free before and after each fixed event; None keeps the saved value.
     """
+    if event_gap_minutes is not None and (isinstance(event_gap_minutes, bool) or not isinstance(event_gap_minutes, int)
+                                          or not 0 <= event_gap_minutes <= 120):
+        raise ValueError('The gap around classes must be between 0 and 120 minutes.')
     if max_daily_minutes is not None and (isinstance(max_daily_minutes, bool) or not isinstance(max_daily_minutes, int)
                                           or not (max_daily_minutes == 0 or 30 <= max_daily_minutes <= 1440)):
         raise ValueError('The daily study limit must be between 30 minutes and 24 hours (or 0 for no limit).')
@@ -52,3 +58,5 @@ def set_preferences(*, study_start: time, study_end: time,
             conn.execute('UPDATE preferences SET study_days=? WHERE id=1', (study_days,))
         if max_daily_minutes is not None:
             conn.execute('UPDATE preferences SET max_daily_minutes=? WHERE id=1', (max_daily_minutes,))
+        if event_gap_minutes is not None:
+            conn.execute('UPDATE preferences SET event_gap_minutes=? WHERE id=1', (event_gap_minutes,))

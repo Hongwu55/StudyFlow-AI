@@ -36,7 +36,7 @@ def reset_all_data(*, confirmation: str, path: str | Path | None = None) -> dict
         counts = {name: conn.execute(f'SELECT COUNT(*) FROM {name}').fetchone()[0] for name in ERASE_ORDER}
         for name in ERASE_ORDER:
             conn.execute(f'DELETE FROM {name}')
-        conn.execute("UPDATE preferences SET study_start='08:00',study_end='22:00',break_minutes=15,study_days='0123456',max_daily_minutes=240 WHERE id=1")
+        conn.execute("UPDATE preferences SET study_start='08:00',study_end='22:00',break_minutes=15,study_days='0123456',max_daily_minutes=240,event_gap_minutes=15 WHERE id=1")
         conn.execute("""UPDATE reminder_settings SET enabled=1,quiet_start='22:00',quiet_end='08:00',
                         study_lead_minutes=15 WHERE id=1""")
         conn.execute('DELETE FROM sqlite_sequence WHERE name IN (?,?,?,?,?)', ERASE_ORDER)

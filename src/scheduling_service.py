@@ -43,6 +43,15 @@ DEFAULT_BLOCK_MINUTES = 60
 # * the EXAM_SITTING_MINUTES after an unfinished exam's deadline (the exam time) are kept free of study.
 SPREAD_TASK_MINUTES = 120
 EXAM_SITTING_MINUTES = 120
+# Version 1.9 (developer testing, 8 December 2026): study straight after a class is not realistic (walking back,
+# a short rest), so the planner keeps a gap before and after every fixed event (preference ``event_gap_minutes``).
+DEFAULT_EVENT_GAP_MINUTES = 15
+
+
+def event_gap(prefs: Mapping) -> int:
+    """Minutes kept free before and after each fixed event (and exam sitting)."""
+    value = prefs.get('event_gap_minutes')
+    return DEFAULT_EVENT_GAP_MINUTES if value is None else int(value)
 
 
 def daily_limit(prefs: Mapping) -> int | None:
@@ -92,10 +101,11 @@ def _duration_minutes(start: datetime, end: datetime) -> int:
 
 
 def _busy_status(start: datetime, end: datetime, fixed: Sequence[Mapping],
-                 study: Sequence[Mapping], break_minutes: int) -> bool:
+                 study: Sequence[Mapping], break_minutes: int, event_gap_minutes: int = 0) -> bool:
+    gap = timedelta(minutes=event_gap_minutes)
     for event in fixed:
         a, b = _period(event)
-        if start < b and end > a:
+        if start < b + gap and end > a - gap:
             return True
     buffer = timedelta(minutes=break_minutes)
     for block in study:
@@ -113,9 +123,11 @@ class _BusyTimeline:
     each query is a binary search (CP2 performance fix; results are unchanged).
     """
 
-    def __init__(self, fixed: Sequence[Mapping], study: Sequence[Mapping], break_minutes: int):
+    def __init__(self, fixed: Sequence[Mapping], study: Sequence[Mapping], break_minutes: int,
+                 event_gap_minutes: int = 0):
         self.gap = timedelta(minutes=break_minutes)
-        self.raw = [_period(e) for e in fixed]
+        around = timedelta(minutes=event_gap_minutes)
+        self.raw = [(a - around, b + around) for a, b in (_period(e) for e in fixed)]
         self.raw += [(a - self.gap, b + self.gap) for a, b in (_period(s) for s in study)]
         self._merge()
 
@@ -195,7 +207,7 @@ def _allocate(order: Sequence[Mapping], *, now: datetime, days: int, preferences
               events: Sequence[Mapping], existing_blocks: Sequence[Mapping],
               existing_minutes: Mapping[int, int], max_block_minutes: int):
     """Greedy allocation of study blocks in the given task order."""
-    timeline = _BusyTimeline(events, existing_blocks, int(preferences['break_minutes']))
+    timeline = _BusyTimeline(events, existing_blocks, int(preferences['break_minutes']), event_gap(preferences))
     limit = daily_limit(preferences)
     day_used: dict = {}        # planned study minutes per day (saved and proposed)
     task_day_used: dict = {}   # planned minutes per (task, day)
@@ -284,7 +296,7 @@ def generate_schedule(*, tasks: Sequence[Mapping], events: Sequence[Mapping],
         raise ValueError('Block length must be 15–240 minutes.')
     if strategy not in STRATEGIES:
         raise ValueError('Strategy must be priority, deadline or auto.')
-    if not (0 <= int(preferences['break_minutes']) <= 120
+    if not (0 <= int(preferences['break_minutes']) <= 120 and 0 <= event_gap(preferences) <= 120
             and _clock(preferences['study_start']) < _clock(preferences['study_end'])):
         raise ValueError('Invalid study preferences.')
 
@@ -343,12 +355,14 @@ def free_study_minutes(*, now: datetime, days: int, preferences: Mapping,
 
     Fixed events and saved study sessions are subtracted; break buffers are not. Version 1.7: each day also lists
     its free ``slots`` ({start_at, end_at, minutes}, at least 15 minutes long), so the chatbot can show when.
+    Version 1.9: the gap kept around fixed events (``event_gap``) is not free study time either.
     """
     now = _dt(now)
     if type(days) is not int or not 1 <= days <= MAX_HORIZON_DAYS:
         raise ValueError('Days must be 1–14.')
     study_start, study_end = _clock(preferences['study_start']), _clock(preferences['study_end'])
-    busy = [_period(e) for e in events] + [_period(b) for b in blocks]
+    around = timedelta(minutes=event_gap(preferences))
+    busy = [(a - around, b + around) for a, b in (_period(e) for e in events)] + [_period(b) for b in blocks]
     result = []
     study_days = study_day_set(preferences)
     limit = daily_limit(preferences)
@@ -422,8 +436,9 @@ def _validated_candidates(conn, blocks: Sequence[Mapping], now: datetime,
             raise ValueError('Study blocks must fit within the saved same-day study window.')
         if b > _dt(row['deadline']):
             raise ValueError(f"Study block for '{row['title']}' would extend past its deadline.")
-        if _busy_status(a, b, fixed, existing + added, int(prefs['break_minutes'])):
-            raise ValueError('Study block conflicts with a fixed event or required study break.')
+        if _busy_status(a, b, fixed, existing + added, int(prefs['break_minutes']), event_gap(prefs)):
+            raise ValueError(f'Study block conflicts with a fixed event (or the {event_gap(prefs)} minutes kept '
+                             'free before and after it) or a required study break.')
         usage[tid] = usage.get(tid, 0) + minutes
         if usage[tid] > int(row['estimated_minutes']):
             raise ValueError(f"Study blocks exceed the estimated duration of '{row['title']}'.")

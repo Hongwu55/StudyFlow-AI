@@ -10,8 +10,9 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from src.event_service import list_events
+from src.preference_service import get_preferences
 from src.priority_service import rank_tasks
-from src.scheduling_service import list_study_blocks
+from src.scheduling_service import free_study_minutes, list_study_blocks
 from src.storage import checked_local
 from src.task_service import list_tasks
 
@@ -65,6 +66,38 @@ def calendar_items(*, start: date, days: int = 7, now: datetime | None = None,
 
 def day_agenda(items: list[dict], day: date) -> list[dict]:
     return [i for i in items if i['start'].date() == day]
+
+
+# ------------------------------------------------------------- one-day timeline chart (version 1.9)
+TIMELINE_LANES = ('Class / event', 'Study session', 'Free to study', 'Deadline')
+_LANE_OF = {'Fixed event': 'Class / event', 'Study session': 'Study session', 'Deadline': 'Deadline'}
+
+
+def day_timeline(*, day: date, now: datetime | None = None, path: str | Path | None = None) -> dict:
+    """Rows for the timeline chart of one day: classes and fixed events, saved study sessions, deadlines and the
+    free study time that is left (from now on, within the study hours, outside the gap kept around classes).
+
+    Returns {'rows': [{lane, title, detail, start, end}], 'study_start', 'study_end', 'free_minutes', 'open_minutes'}:
+    ``open_minutes`` adds up the free slots; ``free_minutes`` can be less because it also keeps the daily study limit.
+    """
+    now = checked_local(now)
+    rows = [{'lane': _LANE_OF[i['kind']], 'title': i['title'], 'detail': i['detail'], 'start': i['start'],
+             'end': i['end']} for i in day_agenda(calendar_items(start=day, days=1, now=now, path=path), day)]
+    prefs = get_preferences(path=path)
+    free_minutes = open_minutes = 0
+    ahead = (day - now.date()).days
+    if 0 <= ahead < 14:
+        free = free_study_minutes(now=now, days=ahead + 1, preferences=prefs, events=list_events(path=path),
+                                  blocks=list_study_blocks(path=path))[ahead]
+        free_minutes = free['free_minutes']
+        open_minutes = sum(slot['minutes'] for slot in free['slots'])
+        for slot in free['slots']:
+            rows.append({'lane': 'Free to study', 'title': 'Free to study', 'detail': f"{slot['minutes']} min",
+                         'start': datetime.fromisoformat(slot['start_at']),
+                         'end': datetime.fromisoformat(slot['end_at'])})
+    rows.sort(key=lambda r: (r['start'], TIMELINE_LANES.index(r['lane'])))
+    return {'rows': rows, 'study_start': prefs['study_start'], 'study_end': prefs['study_end'],
+            'free_minutes': free_minutes, 'open_minutes': open_minutes}
 
 
 # ------------------------------------------------------------------ calendar file (version 1.4)

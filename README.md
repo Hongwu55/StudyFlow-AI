@@ -1,6 +1,6 @@
 # StudyFlow AI — AI-Powered Student Productivity and Schedule Management System
 
-Capstone Project 2 — final prototype (version 1.4; see `docs/CHANGELOG.md`).
+Capstone Project 2 — final prototype (version 1.9; see `docs/CHANGELOG.md`).
 A single-user, local web application (Streamlit + SQLite) that helps university students
 manage academic tasks and study time with four intelligent features. For the user evaluation it can also run as a
 public test website where every visitor gets private, temporary data ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
@@ -10,9 +10,9 @@ public test website where every visitor gets private, temporary data ([docs/DEPL
 | FR1 | Task management | Create, edit, complete, delete (several at once), search, filter (progress, priority, due window, category), sort and monitor tasks, including personal activities. Duplicate and past-deadline checks; one status colour scheme (🔴 overdue, 🟠 due soon, 🔵 upcoming, ✅ completed). |
 | FR2 | Intelligent task prioritisation | Explainable weighted score: urgency 0.55, importance 0.25, nearby-deadline workload 0.12, difficulty 0.08, duration −0.02 → High / Medium / Low with a reason and a factor chart. |
 | FR3 | Adaptive reminders | In-app deadline and study-session reminders. Lead times depend on priority (High 24 h/3 h/30 min, Medium 3 h/30 min, Low 30 min), optionally also 1 week and 3 days before, adapt to snoozes/dismissals, respect quiet hours. |
-| FR4 | Personalised schedule suggestions | Constraint-based planner (study hours and days, breaks, classes, saved sessions, deadlines); missed sessions can be re-planned in one click; classes can be edited and clashes are named. Strategies: priority-first, earliest-deadline-first and **auto** (keeps whichever fits more work). Students review/edit before saving. |
+| FR4 | Personalised schedule suggestions | Constraint-based planner (study hours and days, breaks, classes with a gap kept free before and after them, saved sessions, deadlines); missed sessions can be re-planned in one click; classes can be edited and clashes are named. Strategies: priority-first, earliest-deadline-first and **auto** (keeps whichever fits more work). Students review/edit before saving. |
 | FR5 | AI chatbot | Natural-language questions and commands grounded on the student's data: priorities, deadlines, free time, today's plan, schedule suggestions, task look-up, daily study time, what to do when a task cannot be finished, **"Add task … due Friday 5pm"**, **"I have an exam on Monday 9am"**, **"Move task #2 to Friday 5pm"** and **"Mark task #3 complete"** (always confirmed first; missing details are asked for). Optional live LLM (any OpenAI-compatible API, including local models) with consent and redaction. |
-| FR6 | Calendar / daily view | Weekly calendar chart of classes, study sessions and deadlines plus a daily agenda. |
+| FR6 | Calendar / daily view | Weekly calendar chart of classes, study sessions and deadlines plus a daily agenda; today's schedule as a timeline chart (classes, sessions, free study time, deadlines) on Home, with the tasks due in the next 7 days listed by name. |
 | — | Productivity insights | Completion and on-time rates, plan coverage, recommendation and reminder acceptance, chatbot response time (CP1 effectiveness indicators). |
 | — | Evaluation centre | Read-only integrity audit, reproducible AI scenario evaluation, SUS calculator. |
 | — | Privacy & security | Local storage only, optional passcode lock, localhost-only server, export-all and erase-all, no identity fields, API key never stored. |
@@ -78,7 +78,7 @@ Changes are never applied directly: the chatbot shows a proposal and the student
 ## 3. Tests and evidence
 
 ```powershell
-python -m pytest -q                       # 501 automated tests (unit, integration, UI via Streamlit AppTest)
+python -m pytest -q                       # 516 automated tests (unit, integration, UI via Streamlit AppTest)
 python -m evaluation.run_all              # regenerates all Chapter 4 evidence in docs/evidence/ (about 3–4 min)
 python -m evaluation.ai_scenarios         # AI feature evaluation only
 python -m evaluation.verification         # functional / integration / non-functional test tables only
