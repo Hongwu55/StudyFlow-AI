@@ -90,11 +90,12 @@ def ui_render_times(n_tasks: int = 60) -> dict:
             app.run()
             first = (perf_counter() - t0) * 1000
             rows = []
-            for page in app.sidebar.radio[0].options:
+            from evaluation.ui_pages import SECTIONS, open_section
+            for page in SECTIONS:
                 samples = []
                 for _ in range(3):
                     t1 = perf_counter()
-                    app.sidebar.radio[0].set_value(page).run()
+                    open_section(app, page)
                     samples.append((perf_counter() - t1) * 1000)
                 samples.sort()
                 rows.append({'page': page.split(' ', 1)[1], 'median_ms': round(samples[1], 1),

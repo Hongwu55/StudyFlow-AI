@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from evaluation.ui_pages import open_page
+from evaluation.ui_pages import SECTIONS, current_section, open_page, open_section
 from src.calendar_service import calendar_items, ics_export
 from src.chatbot_service import answer_question, classify_intent, confirm_action, parse_due
 from src.event_service import create_event
@@ -248,8 +248,10 @@ def ui(tmp_path, monkeypatch):
 
 def test_menu_has_six_sections_with_technical_last(ui):
     _, start = ui
-    options = list(start().sidebar.radio[0].options)
-    assert options == ['🏠 Home', '🗂️ Manage Timetable', '💬 AI Chatbot', '🔔 Reminder Centre',
+    app = start()
+    bar = [w.label for w in app.get('button') + app.get('menu_button') if (w.key or '').startswith('menu_')]
+    options = sorted(bar, key=lambda label: SECTIONS.index(label))
+    assert options == list(SECTIONS) == ['🏠 Home', '🗂️ Manage Timetable', '💬 AI Chatbot', '🔔 Reminder Centre',
                        '⚙️ Preferences & Privacy', '🛠️ Technical']
 
 
@@ -257,23 +259,23 @@ def test_manage_timetable_overview_opens_each_feature_and_home_button_returns(ui
     db, start = ui
     add(db, 'Essay', days=2)
     app = start()
-    app.sidebar.radio[0].set_value('🗂️ Manage Timetable').run()
+    open_section(app, '🗂️ Manage Timetable')
     assert not app.exception and app.title[0].value == '🗂️ Manage Timetable'
     assert any('1** open task(s)' in m.value for m in app.markdown)       # live details on the cards
     next(b for b in app.button if b.label == 'Open Weekly Calendar →').click().run()
     assert app.title[0].value == '🗓️ Weekly calendar'
     assert next(r for r in app.radio if r.key == 'timetable_view').value == '🗓️ Weekly Calendar'
-    next(b for b in app.button if b.label == '⬅ 🗂️ Manage Timetable').click().run()
+    open_section(app, '🗂️ Manage Timetable')                             # back to the overview
     assert app.title[0].value == '🗂️ Manage Timetable'
     next(b for b in app.button if b.label == '🏠 Home').click().run()
-    assert app.sidebar.radio[0].value == '🏠 Home' and app.title[0].value == '🏠 Home'
-    assert not any(b.label == '🏠 Home' for b in app.button)               # no Home button on Home itself
+    assert current_section(app) == '🏠 Home' and app.title[0].value == '🏠 Home'
+    assert next(b for b in app.button if b.key == 'menu_home').proto.type == 'primary'    # the open section is highlighted
 
 
 def test_technical_section_holds_priority_and_evaluation(ui):
     _, start = ui
     app = start()
-    app.sidebar.radio[0].set_value('🛠️ Technical').run()
+    open_section(app, '🛠️ Technical')
     labels = [b.label for b in app.button]
     assert {'Open Priority Recommendations →', 'Open Productivity Insights →', 'Open Evaluation Centre →'} <= set(labels)
     next(b for b in app.button if b.label == 'Open Evaluation Centre →').click().run()

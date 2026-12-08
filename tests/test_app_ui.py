@@ -13,7 +13,7 @@ import pytest
 pytest.importorskip('streamlit')
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from evaluation.ui_pages import ALL_PAGES, open_page  # noqa: E402
+from evaluation.ui_pages import ALL_PAGES, MENU_KEYS, SECTIONS, open_page, open_section  # noqa: E402
 from seed_demo import seed  # noqa: E402
 from src.reminder_service import list_reminders  # noqa: E402
 from src.scheduling_service import list_study_blocks  # noqa: E402
@@ -54,7 +54,7 @@ def chat_texts(app: AppTest) -> list[str]:
 def test_every_page_renders_with_demo_data(ui_db):
     seed(path=ui_db)
     app = start()
-    assert len(app.sidebar.radio[0].options) == 6      # version 1.4: six menu sections
+    assert len(app.menu_button) == 2 and len([b for b in app.button if b.key in MENU_KEYS.values()]) == 4
     for page in ALL_PAGES:                               # all eleven pages
         open_page(app, page)
         assert not app.exception, (page, [e.value for e in app.exception])
@@ -82,8 +82,8 @@ def test_home_names_tasks_due_soon_and_charts_today(ui_db):
 
 def test_empty_database_pages_show_guidance(ui_db):
     app = start()
-    for page in app.sidebar.radio[0].options:     # each section, including the two overview pages
-        app.sidebar.radio[0].set_value(page).run()
+    for page in SECTIONS:     # each section, including the two overview pages
+        open_section(app, page)
         assert not app.exception, page
     for page in ALL_PAGES:
         open_page(app, page)
@@ -163,11 +163,11 @@ def test_passcode_gate_blocks_until_unlocked(ui_db, monkeypatch):
     monkeypatch.setenv('STUDYFLOW_PASSCODE', 'cp2-demo-pass')
     app = AppTest.from_file(APP, default_timeout=90)
     app.run()
-    assert not app.sidebar.radio  # navigation hidden while locked
+    assert not app.menu_button  # navigation hidden while locked
     # Form values are committed only when the form is submitted, so no run() in between.
     next(t for t in app.text_input if t.label == 'Passcode').input('wrong')
     button(app, 'Unlock').click().run()
-    assert app.error and not app.sidebar.radio
+    assert app.error and not app.menu_button
     next(t for t in app.text_input if t.label == 'Passcode').input('cp2-demo-pass')
     button(app, 'Unlock').click().run()
-    assert app.sidebar.radio and not app.exception
+    assert app.menu_button and not app.exception

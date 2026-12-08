@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from evaluation.ui_pages import open_page
+from evaluation.ui_pages import current_section, open_page
 from src.chatbot_service import (answer_question, classify_intent, confirm_action, infer_category,
                                  propose_move_action, task_from_history)
 from src.event_service import create_event, list_events, update_event
@@ -254,8 +254,9 @@ def test_dashboard_quick_action_opens_add_task(ui):
     db, start = ui
     app = start()
     assert any('Getting started' in e.label for e in app.expander)
-    next(b for b in app.button if b.label == '➕ Add task').click().run()
-    assert app.sidebar.radio[0].value == '🗂️ Manage Timetable'
+    # Version 1.12: the quick actions moved into the menu bar's drop-downs
+    app.menu_button(key='menu_timetable').click('✅ Task Management › ➕ Add task').run()
+    assert current_section(app) == '🗂️ Manage Timetable'
     assert next(r for r in app.radio if r.key == 'timetable_view').value == '✅ Task Management'
     assert next(r for r in app.radio if r.key == 'task_view').value.startswith('➕')
 
@@ -265,9 +266,9 @@ def test_dashboard_question_is_answered_on_home(ui):
     db, start = ui
     real_add(db, 'Essay', 2)
     app = start()
-    next(t for t in app.text_input if t.key == 'dash_question').input('What should I prioritise first?')
+    next(t for t in app.text_input if t.key == 'side_question').input('What should I prioritise first?')
     next(b for b in app.button if b.label == 'Ask').click().run()
-    assert not app.exception and app.sidebar.radio[0].value == '🏠 Home'
+    assert not app.exception and current_section(app) == '🏠 Home'
     assert any('Essay' in m.value for msg in app.chat_message for m in msg.markdown)
 
 

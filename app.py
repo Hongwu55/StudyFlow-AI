@@ -44,7 +44,7 @@ from src.task_service import (ACTIVITY_ICONS, CATEGORIES, DO_ASSIGNMENT, OTHER_T
                               find_duplicates, get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
-APP_VERSION = '1.11 (CP2 final)'
+APP_VERSION = '1.12 (CP2 final)'
 # Version 1.10: planned academic tasks are coloured by what they are for (Do assignment / Study / revise / Other).
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Do assignment': '#2563EB', 'Study / revise': '#B45309',
                 'Other task': '#0F766E', 'Deadline': '#DC2626'}
@@ -291,7 +291,8 @@ def pct_text(value: float | None) -> str:
 
 # --------------------------------------------------------------------------- dashboard
 GETTING_STARTED = dedent('''
-    Everything about your timetable is in **🗂️ Manage Timetable** in the menu.
+    Use the **menu bar at the top** of every page: everything about your timetable is under **🗂️ Manage Timetable**
+    (for example Manage Timetable › Task Management › Add task).
 
     1. **Add your classes** in 📅 Fixed Schedule (they can repeat weekly). StudyFlow never plans study over them.
     2. **Add tasks** in ✅ Task Management — assignments, exams, projects or personal activities — with a deadline
@@ -299,12 +300,13 @@ GETTING_STARTED = dedent('''
     3. **See what to do first** on this Home page (the 🛠️ Technical section explains each rank).
     4. **Plan your study time** in 📆 Schedule Recommendations (📝 do assignment, 📖 study / revise), then keep or
        edit the suggestions, and check them in 🗓️ Weekly Calendar.
-    5. **Ask the assistant** on this Home page or in 💬 AI Chatbot, e.g. “Help me plan my day” or “I have an
-       exam next week”.
+    5. **Ask the assistant** in the panel on the left (it stays there on every page), e.g. “Help me plan my day”
+       or “I have an exam next week”. 💬 AI Chatbot in the menu opens the full chat.
     6. **Tick off your work:** mark planned academic tasks ✓ Done and tasks completed, so StudyFlow knows what is
        left.
 
-    Reminders appear in 🔔 Reminder Centre while the app is open. Your study hours and days are in ⚙️ Preferences.''')
+    Due reminders appear on Home under Progress (and in 🔔 Reminder Centre) while the app is open. Your study hours
+    and days are in ⚙️ Preferences & Privacy.''')
 
 
 def dashboard() -> None:
@@ -318,39 +320,27 @@ def dashboard() -> None:
         st.markdown(GETTING_STARTED)
     st.session_state['seen_getting_started'] = True
 
-    # Quick actions (version 1.3)
-    q1, q2, q3, q4 = st.container(key='quick_actions').columns(4)
-    q1.button('➕ Add task', width='stretch', on_click=go_to,
-              args=('✅ Task Management',), kwargs={'task_view': TASK_VIEWS[0]})
-    q2.button('📆 Plan study', width='stretch', on_click=go_to, args=('📆 Schedule Recommendations',))
-    q3.button('📅 Add class', width='stretch', on_click=go_to,
-              args=('📅 Fixed Schedule',), kwargs={'event_view': EVENT_VIEWS[0]})
-    q4.button('🗓️ My week', width='stretch', on_click=go_to, args=('🗓️ Weekly Calendar',))
-
-    # Version 1.11: a main area (today's schedule with progress beside it) and a right panel with the assistant and
-    # the reminders; "My tasks" uses the full page width underneath.
-    main, panel = st.columns([2.4, 1], gap='medium')
-    with main:
-        sched, prog = st.columns([1.9, 1], gap='medium')
-        with sched:
-            head, toggle = st.columns([3, 2], vertical_alignment='bottom')
-            head.subheader("📌 Today's schedule")
-            view = toggle.segmented_control('Show today as', ['📊 Chart', '📋 List'], default='📊 Chart',
-                                            key='today_view', label_visibility='collapsed')
-            if view == '📋 List':
-                today_items = day_agenda(calendar_items(start=now.date(), days=1, now=now), now.date())
-                if today_items:
-                    show_table(agenda_rows(today_items))
-                else:
-                    st.caption('Nothing scheduled today.')
-            else:   # version 1.9: today as a timeline chart (the default)
-                show_day_chart(now.date(), now, key='home_day_chart', title="Today's schedule")
-        with prog:
-            home_progress(tasks, metrics, now)
-        home_today_actions(tasks, now)
-    with panel:
-        home_chat_panel()
+    # Version 1.12: the quick actions (Add task, Plan study, Add class, My week) are in the menu bar's drop-downs,
+    # and the assistant is in the left panel. Today's schedule with Progress and the reminders beside it; "My tasks"
+    # uses the full page width underneath.
+    sched, prog = st.columns([2.1, 1], gap='medium')
+    with sched:
+        head, toggle = st.columns([3, 2], vertical_alignment='bottom')
+        head.subheader("📌 Today's schedule")
+        view = toggle.segmented_control('Show today as', ['📊 Chart', '📋 List'], default='📊 Chart',
+                                        key='today_view', label_visibility='collapsed')
+        if view == '📋 List':
+            today_items = day_agenda(calendar_items(start=now.date(), days=1, now=now), now.date())
+            if today_items:
+                show_table(agenda_rows(today_items))
+            else:
+                st.caption('Nothing scheduled today.')
+        else:   # version 1.9: today as a timeline chart (the default)
+            show_day_chart(now.date(), now, key='home_day_chart', title="Today's schedule")
+    with prog:
+        home_progress(tasks, metrics, now)
         home_reminders(now)
+    home_today_actions(tasks, now)
     st.subheader('✅ My tasks — what to work on first')
     active_ranked = [t for t in rank_tasks(tasks, now=now) if t['status'] != 'Completed']
     if not active_ranked:
@@ -454,12 +444,15 @@ def home_today_actions(tasks: list[dict], now: datetime) -> None:
 HOME_EXAMPLES = ('Help me plan my day', 'What is due this week?', 'What should I prioritise first?')
 
 
-def home_chat_panel() -> None:
-    """Version 1.11: the assistant on Home. Answers appear in this panel (no page switch); the conversation is the
-    same one as on 💬 AI Chatbot, so it can be continued there."""
-    st.subheader('💬 Ask the assistant')
+def sidebar_chat(page: str) -> None:
+    """Version 1.12: the left panel holds only the assistant, on every page (version 1.11 had it on Home). Answers
+    appear in the panel; the conversation is the same one as on 💬 AI Chatbot, so it can be continued there."""
+    st.header('💬 StudyFlow assistant')
+    if page == '💬 AI Chatbot':
+        st.caption('The full chat is open on this page.')
+        return
     messages = st.session_state.setdefault('chat_messages', [])
-    with st.container(height=340, border=True, key='home_chat_history'):
+    with st.container(height=380, border=True, key='side_chat_history'):
         if messages:
             for item in messages[-8:]:
                 with st.chat_message(item['role']):
@@ -467,20 +460,20 @@ def home_chat_panel() -> None:
         else:
             st.caption('Answers appear here. Ask about your deadlines, free time or plan, or change things by '
                        'chatting, e.g. “I have an exam next Monday 9am” (changes are always confirmed first).')
-    pending = chat_pending_controls('home')
+    pending = chat_pending_controls('side')
     follow = st.session_state.get('chat_follow_ups') or []
     picked = None
     if not messages:
-        picked = chat_quick_buttons(HOME_EXAMPLES, 'home_quick', columns=1)
+        picked = chat_quick_buttons(HOME_EXAMPLES, 'side_quick', columns=1)
     elif follow and (not pending or pending['action'] == 'save_blocks'):
         st.caption('Ask next:')
-        picked = chat_quick_buttons(follow[:3], 'home_follow', columns=1)
+        picked = chat_quick_buttons(follow[:3], 'side_follow', columns=1)
     question = picked
     if bool(pending) and pending['action'] != 'save_blocks':
         st.caption('Confirm or cancel the change above before asking something else.')
     else:
-        with st.form('dash_ask', clear_on_submit=True, border=False):
-            typed = st.text_input('Question', key='dash_question', label_visibility='collapsed', max_chars=1000,
+        with st.form('side_ask', clear_on_submit=True, border=False):
+            typed = st.text_input('Question', key='side_question', label_visibility='collapsed', max_chars=1000,
                                   placeholder='e.g. Help me plan my day')
             if st.form_submit_button('Ask', width='stretch', type='primary'):
                 question = question or (typed or '').strip()
@@ -489,8 +482,8 @@ def home_chat_panel() -> None:
             ask_chat(question[:1000])
         st.rerun()
     left, right = st.columns(2)
-    left.button('Open full chat →', key='home_open_chat', width='stretch', on_click=go_to, args=('💬 AI Chatbot',))
-    if messages and right.button('Clear', key='home_chat_clear', width='stretch'):
+    left.button('Open full chat →', key='side_open_chat', width='stretch', on_click=go_to, args=('💬 AI Chatbot',))
+    if messages and right.button('Clear', key='side_chat_clear', width='stretch'):
         clear_chat()
         st.rerun()
 
@@ -1343,7 +1336,7 @@ def run_chat_change(change: dict) -> None:
 def chat_pending_controls(prefix: str) -> dict | None:
     """Confirm / cancel (or save / not now) for the change the assistant proposed; returns it."""
     pending = st.session_state.get('chat_pending_action')
-    narrow = prefix == 'home'     # the Home panel is narrow, so its button labels are shorter
+    narrow = prefix == 'side'     # the left panel is narrow, so its button labels are shorter
     if pending and pending['action'] == 'save_blocks':
         # Version 1.4: a plan suggestion can be saved straight from the chat. Typing a new question skips it.
         with st.container(border=True):
@@ -1878,6 +1871,7 @@ def technical_overview() -> None:
     st.title('🛠️ Technical')
     st.caption('How StudyFlow ranks your tasks, your productivity figures, and tools used to test and evaluate '
                'the system. Most students do not need this section day to day.')
+    demo_records_box()
     ranked = [t for t in rank_tasks(list_tasks(), now=local_now()) if t['status'] != 'Completed']
     levels = {level: sum(t['priority_level'] == level for t in ranked) for level in ('High', 'Medium', 'Low')}
     insights = productivity_insights(now=local_now(), days=7)
@@ -1902,6 +1896,22 @@ def technical_overview() -> None:
                  'Open Evaluation Centre →')
 
 
+def demo_records_box() -> None:
+    """Version 1.12: sample demo records (moved here from the left panel) and what this copy of StudyFlow is."""
+    with st.container(border=True, key='demo_records'):
+        text, action = st.columns([3, 1], vertical_alignment='center')
+        text.markdown('**🧪 Sample demo records** — fictional tasks and classes for trying StudyFlow out. They are '
+                      'added only when there are no tasks or fixed events yet.')
+        where = ('Public test version: your data is private to this page link.'
+                 if st.session_state.get('public_mode') else
+                 'Single-user local prototype · data stored in SQLite on this computer.')
+        text.caption(f'StudyFlow AI version {APP_VERSION} · {where}')
+        if action.button('Load sample demo records', key='load_demo', width='stretch',
+                         help='Only works when there are no tasks or fixed events.'):
+            from seed_demo import seed
+            flash_success(seed())
+
+
 SECTION_OVERVIEWS = {TIMETABLE: timetable_overview, TECHNICAL: technical_overview}
 
 
@@ -1916,16 +1926,54 @@ def section_page(section: str) -> None:
         PAGES[choice]()
 
 
-def top_bar(section: str) -> None:
-    """Version 1.4: a Home button (and a way back to the section overview) at the top of every other page."""
-    key = SECTION_VIEW_KEYS.get(section)
-    sub = st.session_state.get(key, OVERVIEW) if key else OVERVIEW
-    in_feature = sub != OVERVIEW
-    with st.container(horizontal=True, vertical_alignment='center', key='top_bar'):
-        st.button('🏠 Home', key='top_home', on_click=go_to, args=(HOME,), help='Back to the Home page')
-        if in_feature:
-            st.button(f'⬅ {section}', key='top_back', on_click=go_to, args=(section,))
-        st.caption(' › '.join(['Home', section] + ([sub] if in_feature else [])))
+def menu_options(section: str) -> dict[str, tuple[str, dict]]:
+    """Version 1.12: the drop-down of a menu-bar section: label → (page, widget state to set)."""
+    if section == TIMETABLE:
+        return {'📋 Overview': (TIMETABLE, {}),
+                '✅ Task Management › ➕ Add task': ('✅ Task Management', {'task_view': TASK_VIEWS[0]}),
+                '✅ Task Management › 📋 View and manage tasks': ('✅ Task Management', {'task_view': TASK_VIEWS[1]}),
+                '📅 Fixed Schedule › 📅 Add class or fixed event': ('📅 Fixed Schedule', {'event_view': EVENT_VIEWS[0]}),
+                '📅 Fixed Schedule › 📆 View and manage': ('📅 Fixed Schedule', {'event_view': EVENT_VIEWS[1]}),
+                '📆 Schedule Recommendations › 📆 Plan study': ('📆 Schedule Recommendations', {}),
+                '🗓️ Weekly Calendar › 🗓️ My week': ('🗓️ Weekly Calendar', {})}
+    return {'📋 Overview': (TECHNICAL, {}), **{p: (p, {}) for p in SECTION_PAGES[TECHNICAL]}}
+
+
+MENU_KEYS = {HOME: 'menu_home', TIMETABLE: 'menu_timetable', '💬 AI Chatbot': 'menu_chatbot',
+             '🔔 Reminder Centre': 'menu_reminders', '⚙️ Preferences & Privacy': 'menu_preferences',
+             TECHNICAL: 'menu_technical'}
+
+
+def menu_pick(section: str) -> None:
+    """Menu-bar drop-down callback: open the chosen page (and view)."""
+    choice = st.session_state.get(MENU_KEYS[section])
+    target = menu_options(section).get(choice)
+    if target:
+        go_to(target[0], **target[1])
+
+
+def lock_app() -> None:
+    st.session_state['unlocked'] = False
+
+
+def menu_bar(section: str) -> None:
+    """Version 1.12: the menu bar at the top of every page (it replaces the menu in the left panel, which now holds
+    the assistant). Sections with several pages open a drop-down, e.g. Manage Timetable › Task Management › Add
+    task; the open section is highlighted, and a breadcrumb under the bar shows where you are."""
+    with st.container(horizontal=True, vertical_alignment='center', key='menu_bar', gap='small'):
+        for name in SECTIONS:
+            kind = 'primary' if name == section else 'secondary'
+            if name in SECTION_PAGES:
+                st.menu_button(name, list(menu_options(name)), key=MENU_KEYS[name], type=kind,
+                               on_click=menu_pick, args=(name,))
+            else:
+                st.button(name, key=MENU_KEYS[name], type=kind, on_click=go_to, args=(name,))
+        if os.environ.get('STUDYFLOW_PASSCODE'):
+            st.button('🔒 Lock', key='menu_lock', on_click=lock_app)
+    if section != HOME:
+        key = SECTION_VIEW_KEYS.get(section)
+        sub = st.session_state.get(key, OVERVIEW) if key else OVERVIEW
+        st.caption(' › '.join(['Home', section] + ([sub] if sub != OVERVIEW else [])))
 
 
 # Version 1.4: seven menu sections in the order a student uses them; the technical section is last.
@@ -2059,7 +2107,7 @@ def start_public_session(settings: dict) -> bool:
     from seed_demo import seed
     seed()
     st.session_state['flash_message'] = ('Welcome! Fictional example tasks and classes were added so you can try '
-                                         'the test tasks listed in the sidebar.')
+                                         'StudyFlow straight away.')
     return True
 
 
@@ -2081,17 +2129,6 @@ def save_browser_copy(settings: dict, key: str) -> None:
         browser_store()(key=key, data=data)
 
 
-def public_sidebar(settings: dict) -> None:
-    st.caption('Public test version · your data is private to this page link and a copy is kept in this browser, '
-               'so it comes back after the server restarts. Use made-up tasks only.')
-    with st.expander('🧪 Test tasks (T1–T8)', expanded=False):
-        for code, text in public_mode.EVALUATION_TASKS:
-            st.markdown(f'**{code}.** {text}')
-    url = public_mode.feedback_url(settings)
-    if url:
-        st.link_button('📝 Give feedback (questionnaire)', url, type='primary', width='stretch')
-
-
 def main() -> None:
     st.set_page_config(page_title=APP_NAME, page_icon='🎓', layout='wide')
     st.markdown('''<style>
@@ -2105,9 +2142,6 @@ def main() -> None:
             h2, h3 {font-size: 1.15rem !important;}
             div[data-testid="stMetric"] {padding: .45rem;}
             div[data-testid="stMetricValue"] {font-size: 1.4rem;}
-            .st-key-quick_actions [data-testid="stHorizontalBlock"] {flex-flow: row wrap; gap: .5rem;}
-            .st-key-quick_actions [data-testid="stColumn"] {flex: 1 1 calc(50% - .5rem) !important;
-                                                           min-width: calc(50% - .5rem) !important;}
         }
     </style>''', unsafe_allow_html=True)
     settings = public_settings()
@@ -2124,31 +2158,18 @@ def main() -> None:
         sync_reminders(now=local_now())
     except DATA_ERRORS as exc:
         st.error(f'Reminder synchronisation problem: {exc}')
+    # Version 1.12: the page menu is the bar at the top of each page; the left panel holds only the assistant.
+    page = st.session_state.get('nav', HOME)
+    if page not in SECTIONS:
+        page = st.session_state['nav'] = HOME
+    menu_bar(page)
     with st.sidebar:
-        st.header('🎓 StudyFlow AI')
-        st.caption(f'AI-powered student productivity assistant · v{APP_VERSION}')
-        page = st.radio('Navigation', SECTIONS, label_visibility='collapsed', key='nav')
-        if page in SECTION_PAGES:
-            st.caption('Includes: ' + ', '.join(p.split(' ', 1)[1] for p in SECTION_PAGES[page]))
-        st.divider()
-        if st.button('Load sample demo records', help='Only works when there are no tasks or fixed events.'):
-            from seed_demo import seed
-            st.session_state['flash_message'] = seed()
-            st.rerun()
-        if public:
-            public_sidebar(settings)
-            save_browser_copy(settings, 'browser_backup_save_start')
-        else:
-            st.caption('Single-user local prototype · data stored in SQLite on this computer.')
-        if os.environ.get('STUDYFLOW_PASSCODE'):
-            if st.button('🔒 Lock'):
-                st.session_state['unlocked'] = False
-                st.rerun()
+        sidebar_chat(page)
     if public:
+        save_browser_copy(settings, 'browser_backup_save_start')
         st.info('**Test version of a final-year project.** Please use made-up tasks only and do not enter personal '
-                'details. The test tasks and the feedback questionnaire are in the sidebar.', icon='🧪')
-    if page != HOME:
-        top_bar(page)
+                'details. Your data is private to this page link, and a copy is kept in this browser so it comes '
+                'back after the server restarts.', icon='🧪')
     render_flash()
     if page in SECTION_PAGES:
         section_page(page)

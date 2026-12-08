@@ -33,7 +33,8 @@ Open each form once with **Preview** (the eye icon) to check it before you share
 
 - **User evaluation:** aim for 10–15 students. Send the share link; the form itself gives them the app link and
   the eight tasks. Put the form link into the app as well, so the sidebar shows a **Give feedback** button: set
-  `STUDYFLOW_FEEDBACK_URL` in the app's secrets (DEPLOYMENT.md, step 3).
+  `STUDYFLOW_FEEDBACK_URL` in the app's secrets (DEPLOYMENT.md, step 3). (Versions up to 1.11; version 1.12
+  removed the button after the evaluation.)
 - **Requirement survey:** any number of students; 30 or more gives clearer percentages.
 - In the form, **Responses → Not accepting responses** closes a form when you are done.
 

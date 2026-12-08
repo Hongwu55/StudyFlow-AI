@@ -16,7 +16,7 @@ The website runs the entry point `deploy/streamlit_app.py`, which switches on pu
 | Starts empty | Starts with the fictional demo tasks and classes used by the test tasks T1–T8 |
 | Data kept until you delete it | The server copy is deleted after 24 hours without use; a copy kept in the visitor's own browser brings the data back after that, and after a server restart |
 | Optional live LLM mode with your API key | Live LLM mode is off; visitors are never asked for a key |
-| — | A notice asks visitors to use made-up tasks only; the sidebar lists the test tasks and links to the questionnaire |
+| — | A notice asks visitors to use made-up tasks only. During the user evaluation (4–6 December 2026) the sidebar also listed the test tasks and linked to the questionnaire; version 1.12 removed both after the evaluation |
 
 ## Steps
 
@@ -37,7 +37,7 @@ The website runs the entry point `deploy/streamlit_app.py`, which switches on pu
    Use the share link of the user-evaluation form ([GOOGLE_FORMS.md](GOOGLE_FORMS.md)). You can change secrets
    later in the app's **Settings → Secrets**; the app restarts by itself.
 4. Click **Deploy**. The first start takes 2–5 minutes. Open the address, check the 🧪 notice, the test tasks in
-   the sidebar and the **Give feedback** button.
+   the sidebar and the **Give feedback** button (versions up to 1.11; version 1.12 removed them after the evaluation).
 
 ## Good to know
 

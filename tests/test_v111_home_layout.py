@@ -2,6 +2,7 @@
 
 - Due reminders are shown on Home with Acknowledge, Snooze (5/15/30/60 min) and Dismiss.
 - The assistant has a panel on Home and answers there (no switch to the chatbot page); changes are confirmed there.
+  (Version 1.12 moved that panel to the left side of every page; these tests now use it there.)
 - Progress sits beside today's schedule; "My tasks" uses the full page width.
 - Clicking the day chart opens a larger copy in a pop-up labelled "Today's schedule".
 """
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from evaluation.ui_pages import current_section
 from src.reminder_service import due_reminders, list_reminders, set_reminder_settings, sync_reminders
 from src.storage import init_db, local_now
 from src.task_service import create_task, list_tasks
@@ -61,7 +63,8 @@ def test_home_sections_come_in_the_new_order(home):
     add(db, 'Essay', 48)
     app = start()
     heads = [h.value for h in app.subheader]
-    order = ["📌 Today's schedule", '📈 Progress', '💬 Ask the assistant', '🔔 Reminders',
+    # Version 1.12: the assistant moved to the left panel and the reminders sit under Progress
+    order = ["📌 Today's schedule", '📈 Progress', '🔔 Reminders',
              '✅ My tasks — what to work on first']
     assert [h for h in heads if h in order] == order
     assert any('Due in 7 days' in m.value for m in app.markdown)    # the count tiles (labels wrap)
@@ -116,9 +119,9 @@ def test_home_question_is_answered_on_home(home):
     db, start = home
     add(db, 'Essay', 48)
     app = start()
-    next(t for t in app.text_input if t.key == 'dash_question').input('What should I prioritise first?')
+    next(t for t in app.text_input if t.key == 'side_question').input('What should I prioritise first?')
     next(b for b in app.button if b.label == 'Ask').click().run()
-    assert not app.exception and app.sidebar.radio[0].value == '🏠 Home'
+    assert not app.exception and current_section(app) == '🏠 Home'
     assert any('Essay' in m.value for msg in app.chat_message for m in msg.markdown)
 
 
@@ -126,45 +129,45 @@ def test_home_quick_question_and_clear(home):
     db, start = home
     add(db, 'Essay', 48)
     app = start()
-    button(app, 'home_quick_1_What is due this week?').click().run()
-    assert not app.exception and app.sidebar.radio[0].value == '🏠 Home'
+    button(app, 'side_quick_1_What is due this week?').click().run()
+    assert not app.exception and current_section(app) == '🏠 Home'
     assert len(app.session_state['chat_messages']) == 2
-    button(app, 'home_chat_clear').click().run()
+    button(app, 'side_chat_clear').click().run()
     assert not app.session_state['chat_messages']
 
 
 def test_home_change_is_confirmed_on_home(home):
     db, start = home
     app = start()
-    next(t for t in app.text_input if t.key == 'dash_question').input('I have a Physics quiz next Monday 9am')
+    next(t for t in app.text_input if t.key == 'side_question').input('I have a Physics quiz next Monday 9am')
     next(b for b in app.button if b.label == 'Ask').click().run()
     assert not list_tasks(path=db)
-    assert not any(t.key == 'dash_question' for t in app.text_input)     # confirm or cancel first
-    confirm = button(app, 'home_confirm')
+    assert not any(t.key == 'side_question' for t in app.text_input)     # confirm or cancel first
+    confirm = button(app, 'side_confirm')
     assert confirm.label == '✓ Confirm'
     confirm.click().run()
     assert not app.exception and [t['title'] for t in list_tasks(path=db)] == ['Physics quiz']
-    assert app.sidebar.radio[0].value == '🏠 Home'
+    assert current_section(app) == '🏠 Home'
 
 
 def test_home_change_can_be_cancelled(home):
     db, start = home
     app = start()
-    next(t for t in app.text_input if t.key == 'dash_question').input('I have a Physics quiz next Monday 9am')
+    next(t for t in app.text_input if t.key == 'side_question').input('I have a Physics quiz next Monday 9am')
     next(b for b in app.button if b.label == 'Ask').click().run()
-    button(app, 'home_cancel').click().run()
+    button(app, 'side_cancel').click().run()
     assert not list_tasks(path=db)
-    assert any(t.key == 'dash_question' for t in app.text_input)
+    assert any(t.key == 'side_question' for t in app.text_input)
 
 
 def test_chat_is_shared_with_the_chatbot_page(home):
     db, start = home
     add(db, 'Essay', 48)
     app = start()
-    next(t for t in app.text_input if t.key == 'dash_question').input('What is due this week?')
+    next(t for t in app.text_input if t.key == 'side_question').input('What is due this week?')
     next(b for b in app.button if b.label == 'Ask').click().run()
-    button(app, 'home_open_chat').click().run()
-    assert app.sidebar.radio[0].value == '💬 AI Chatbot'
+    button(app, 'side_open_chat').click().run()
+    assert current_section(app) == '💬 AI Chatbot'
     assert any('Essay' in m.value for msg in app.chat_message for m in msg.markdown)
 
 
