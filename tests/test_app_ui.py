@@ -105,7 +105,7 @@ def test_generate_and_save_schedule(ui_db):
     app = start('📆 Schedule Recommendations')
     button(app, 'Generate suggested schedule').click().run()
     assert not app.exception
-    button(app, 'Save selected study blocks').click().run()
+    button(app, 'Save selected academic tasks').click().run()
     assert not app.exception
     assert list_study_blocks(path=ui_db), [e.value for e in app.error]
 

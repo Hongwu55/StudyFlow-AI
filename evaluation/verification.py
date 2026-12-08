@@ -355,13 +355,13 @@ def ft23(db):
     p = plan(db)
     save_study_blocks(p['blocks'][:5], now=NOW, path=db, proposed_count=len(p['blocks']))
     items = calendar_items(start=week_start(NOW.date()), now=NOW, path=db)
-    kinds = {k: sum(i['kind'] == k for i in items) for k in ('Fixed event', 'Study session', 'Deadline')}
+    kinds = {k: sum(i['kind'] == k for i in items) for k in ('Fixed event', 'Academic task', 'Deadline')}
     week_end = datetime.combine(week_start(NOW.date()) + timedelta(days=7), datetime.min.time())
     deadlines = sum(1 for t in list_tasks(path=db) if t['status'] != 'Completed'
                     and NOW - timedelta(days=1) <= datetime.fromisoformat(t['deadline']) < week_end
                     and datetime.fromisoformat(t['deadline']) >= datetime.combine(week_start(NOW.date()),
                                                                                  datetime.min.time()))
-    ok = kinds['Fixed event'] == len(list_events(path=db)) and kinds['Study session'] == 5 and kinds['Deadline'] == deadlines
+    ok = kinds['Fixed event'] == len(list_events(path=db)) and kinds['Academic task'] == 5 and kinds['Deadline'] == deadlines
     return f'{kinds}; expected deadlines {deadlines}', ok
 
 
@@ -534,8 +534,8 @@ def it09(db):
     exp_sessions = len(list_study_blocks(path=db))
     exp_deadlines = sum(1 for t in list_tasks(path=db) if t['status'] != 'Completed'
                         and NOW.date() <= datetime.fromisoformat(t['deadline']).date() < NOW.date() + timedelta(days=14))
-    got = {k: sum(i['kind'] == k for i in items) for k in ('Fixed event', 'Study session', 'Deadline')}
-    ok = got == {'Fixed event': len(list_events(path=db)), 'Study session': exp_sessions, 'Deadline': exp_deadlines}
+    got = {k: sum(i['kind'] == k for i in items) for k in ('Fixed event', 'Academic task', 'Deadline')}
+    ok = got == {'Fixed event': len(list_events(path=db)), 'Academic task': exp_sessions, 'Deadline': exp_deadlines}
     return f'calendar {got}; database events {len(list_events(path=db))}, sessions {exp_sessions}, deadlines {exp_deadlines}', ok
 
 

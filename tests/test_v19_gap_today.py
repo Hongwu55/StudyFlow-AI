@@ -126,9 +126,10 @@ def test_day_timeline_has_events_sessions_deadlines_and_free_time(db_path):
                         'end_at': datetime(2026, 12, 1, 10)}], now=NOW, path=db_path)
     timeline = day_timeline(day=date(2026, 12, 1), now=NOW, path=db_path)
     lanes = {r['lane'] for r in timeline['rows']}
-    assert lanes == set(TIMELINE_LANES)
+    assert lanes == {'Class / event', 'Do assignment', 'Spare time', 'Deadline'}
+    assert set(TIMELINE_LANES) == lanes | {'Study / revise', 'Other task'}
     free = [(r['start'].strftime('%H:%M'), r['end'].strftime('%H:%M')) for r in timeline['rows']
-            if r['lane'] == 'Free to study']
+            if r['lane'] == 'Spare time']
     assert free == [('10:00', '11:45'), ('13:15', '17:00')]
     assert timeline['open_minutes'] == 105 + 225
     assert timeline['free_minutes'] == 240 - 60          # the default 4-hour daily limit minus the saved session

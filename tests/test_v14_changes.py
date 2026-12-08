@@ -131,7 +131,7 @@ def test_earlier_deadline_needs_release_of_saved_sessions(db_path):
     fields = dict(title=task['title'], description='', category=task['category'],
                   deadline=NOW + timedelta(days=1), estimated_minutes=120, importance=3, difficulty=3,
                   status='Not started', now=NOW, path=db_path)
-    with pytest.raises(ValueError, match='Remove saved study sessions that no longer fit'):
+    with pytest.raises(ValueError, match='Remove planned academic tasks that no longer fit'):
         update_task(tid, **fields)
     assert update_task(tid, **fields, release_conflicting_blocks=True) == 1
     assert not list_study_blocks(path=db_path)
@@ -148,7 +148,7 @@ def test_calendar_file_has_sessions_deadlines_and_alarms(db_path):
                  end_at=NOW + timedelta(days=1, hours=2), path=db_path)
     text = ics_export(now=NOW, path=db_path)
     assert text.startswith('BEGIN:VCALENDAR\r\n') and text.endswith('END:VCALENDAR\r\n')
-    assert 'SUMMARY:Study: Database lab\\, part 2' in text and 'DTSTART:20261207T020000Z' in text
+    assert 'SUMMARY:Do assignment: Database lab\\, part 2' in text and 'DTSTART:20261207T020000Z' in text
     assert 'SUMMARY:Due: Database lab\\, part 2' in text and 'TRIGGER:-P1D' in text and 'TRIGGER:-PT15M' in text
     assert 'SUMMARY:Software Engineering lecture' in text
     assert all(len(line.encode()) <= 75 for line in text.split('\r\n'))
@@ -205,7 +205,7 @@ def test_plan_suggestion_can_be_saved_from_the_chat(db_path):
     offer = result['proposal']
     assert result['mode'] == 'offline' and offer['action'] == 'save_blocks' and offer['count'] >= 1
     assert 'Save these' in result['text'] and not list_study_blocks(path=db_path)
-    assert confirm_action(offer, now=NOW, path=db_path).startswith(f"Saved {offer['count']} study block")
+    assert confirm_action(offer, now=NOW, path=db_path).startswith(f"Saved {offer['count']} academic task")
     assert len(list_study_blocks(path=db_path)) == offer['count']
 
 

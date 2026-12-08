@@ -120,7 +120,7 @@ def test_move_it_uses_the_task_last_mentioned(three, db_path):
 def test_move_refuses_past_dates_unknown_tasks_and_redirects_sessions(three, db_path):
     assert 'already passed' in ask('Move task #1 to 1 December 2026', db_path)['text']
     assert 'not one of your unfinished tasks' in ask('Move task #99 to Friday', db_path)['text']
-    assert 'Saved study sessions' in ask('Move my study session', db_path)['text']
+    assert 'Saved academic tasks' in ask('Move my study session', db_path)['text']
     assert propose_move_action('Change my study hours', now=NOW, path=db_path) is None
     assert propose_move_action('Remove task #1', now=NOW, path=db_path) is None
 
@@ -318,10 +318,10 @@ def test_missed_session_can_be_replanned(ui):
     app = start()
     assert any(b.label == '🔁 Re-plan missed work' for b in app.button)
     open_page(app, '📆 Schedule Recommendations')
-    assert any('missed or past study session' in w.value for w in app.warning)
+    assert any('missed or past academic task' in w.value for w in app.warning)
     next(b for b in app.button if b.label == '🔁 Re-plan missed work').click().run()
-    assert not app.exception and any(b.label == 'Save selected study blocks' for b in app.button) or \
-        any('No additional study blocks' in i.value for i in app.info)
+    assert not app.exception and any(b.label == 'Save selected academic tasks' for b in app.button) or \
+        any('No more academic tasks' in i.value for i in app.info)
     assert len(list_study_blocks(path=db)) == 1        # the new plan is only a preview until saved
 
 

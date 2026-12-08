@@ -150,7 +150,7 @@ def test_session_moves_are_checked(week, db_path):
     assert late['mode'] == 'clarify' and 'study window' in late['text']
     clash = ask('move my database lab session to 2pm', db_path)
     assert clash['mode'] == 'clarify' and 'conflicts' in clash['text']
-    assert 'Saved study sessions' in ask('Move my study session', db_path)['text']
+    assert 'Saved academic tasks' in ask('Move my study session', db_path)['text']
 
 
 def test_unknown_session_is_not_guessed(week, db_path):
@@ -189,7 +189,7 @@ def test_shorter_estimate_removes_sessions_that_no_longer_fit(week, db_path):
     result = ask('the database lab report will take 1 hour', db_path)
     assert 'will be removed' in result['text']
     message, _ = confirm(result, db_path)
-    assert '1 saved study session(s) that no longer fit were removed' in message
+    assert '1 planned academic task(s) that no longer fit were removed' in message
 
 
 def test_edits_leave_other_messages_alone(week, db_path):

@@ -33,6 +33,9 @@ auto: keep the priority plan unless EDF leaves strictly fewer minutes unschedule
 ```
 Busy time (events widened by the gap, sessions widened by the break) is merged into sorted disjoint intervals; the search jumps over
 busy intervals using binary search. Every saved block is re-validated in one transaction (all-or-nothing).
+Version 1.10: each planned block (shown as an *academic task*) is labelled by `activity_of`: Assignment and Project
+tasks are **Do assignment** unless the title says revision ("quiz revision", "study for"), Exam and Study tasks are
+**Study / revise**, and Personal and Other tasks are read from the title (study words, work words, else **Other task**).
 
 ## 3. Adaptive reminders (FR3) — `src/reminder_service.py`
 * Deadline lead times by priority: High 1440/180/30 min; Medium 180/30; Low 30. Session reminder: 5/15/30/60 min

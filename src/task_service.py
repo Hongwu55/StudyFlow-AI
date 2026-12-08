@@ -7,6 +7,7 @@ functions, which made fixed-date tests fail once that date had passed.)
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -16,6 +17,40 @@ from src.storage import (checked_local, db_connection, log_activity, rows_to_dic
 # 'Personal' was added in version 1.3 so personal activities can be told apart from coursework.
 CATEGORIES = ('Assignment', 'Exam', 'Project', 'Study', 'Personal', 'Other')
 STATUSES = ('Not started', 'In progress', 'Completed')
+
+# Version 1.10: what a planned academic task is for, shown instead of the old "study session".
+DO_ASSIGNMENT, STUDY_REVISE, OTHER_TASK = 'Do assignment', 'Study / revise', 'Other task'
+ACTIVITIES = (DO_ASSIGNMENT, STUDY_REVISE, OTHER_TASK)
+ACTIVITY_ICONS = {DO_ASSIGNMENT: '📝', STUDY_REVISE: '📖', OTHER_TASK: '📌'}
+_REVISE_WORDS = re.compile(r'\b(revis\w*|study|studying|past (year|papers?)|flash ?cards?|memori[sz]\w*)\b', re.I)
+_STUDY_WORDS = re.compile(r'\b(revis\w*|study|studying|review\w*|read|reading|prepar\w*|prep|practi[cs]e|'
+                          r'past (year|papers?)|flash ?cards?|memori[sz]\w*|exams?|quiz\w*|tests?|midterms?|finals?)\b',
+                          re.I)
+_WORK_WORDS = re.compile(r'\b(assignments?|essays?|reports?|labs?|projects?|homework|tutorials?|exercises?|'
+                         r'questions|worksheets?|drafts?|slides|presentations?|coding|code|write|writing|submit\w*)\b',
+                         re.I)
+
+
+def activity_of(category: str | None, title: str | None) -> str:
+    """'Do assignment', 'Study / revise' or 'Other task' for a task's planned time (version 1.10).
+
+    Exam and Study tasks are revision; Assignment and Project tasks are work to hand in, unless the title says it is
+    revision ("quiz revision", "study for midterm"); Personal and Other tasks are read from the title.
+    """
+    title = title or ''
+    if category in ('Exam', 'Study'):
+        return STUDY_REVISE
+    if category in ('Assignment', 'Project'):
+        return STUDY_REVISE if _REVISE_WORDS.search(title) else DO_ASSIGNMENT
+    if _STUDY_WORDS.search(title):
+        return STUDY_REVISE
+    return DO_ASSIGNMENT if _WORK_WORDS.search(title) else OTHER_TASK
+
+
+def activity_label(category: str | None, title: str | None) -> str:
+    """'📝 Do assignment' (with its icon)."""
+    kind = activity_of(category, title)
+    return f'{ACTIVITY_ICONS[kind]} {kind}'
 
 
 def validate_task(*, title: str, description: str, category: str,
@@ -157,9 +192,9 @@ def update_task(task_id: int, *, title: str, description: str, category: str,
             if drop and not release_conflicting_blocks:
                 if too_late:
                     raise ValueError('The new deadline precedes a saved study block. Remove or edit the block '
-                                     'first, or tick “Remove saved study sessions that no longer fit”.')
+                                     'first, or tick “Remove planned academic tasks that no longer fit”.')
                 raise ValueError('This duration is smaller than saved study time. Remove or edit saved blocks '
-                                 'first, or tick “Remove saved study sessions that no longer fit”.')
+                                 'first, or tick “Remove planned academic tasks that no longer fit”.')
             for r in drop:
                 conn.execute('DELETE FROM study_blocks WHERE id=?', (r['id'],))
                 log_activity(conn, 'block_deleted', task_id=task_id, occurred_at=now,

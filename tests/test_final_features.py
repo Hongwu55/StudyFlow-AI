@@ -186,7 +186,7 @@ def test_calendar_items_combine_events_sessions_deadlines(db_path):
     save_study_blocks([{'task_id': tid, 'start_at': at(1, 9).isoformat(timespec='minutes'),
                         'end_at': at(1, 10).isoformat(timespec='minutes')}], now=NOW, path=db_path)
     items = calendar_items(start=week_start(NOW.date()), now=NOW, path=db_path)
-    assert [i['kind'] for i in items] == ['Fixed event', 'Study session', 'Deadline']
+    assert [i['kind'] for i in items] == ['Fixed event', 'Academic task', 'Deadline']
     assert day_agenda(items, at(2).date())[0]['title'] == 'Report'
     assert week_start(date(2026, 12, 10)) == date(2026, 12, 7)
 

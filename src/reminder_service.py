@@ -15,6 +15,7 @@ from typing import Mapping, Sequence
 
 from src.priority_service import rank_tasks
 from src.storage import db_connection, rows_to_dicts, utc_stamp
+from src.task_service import activity_of
 
 SNOOZE_OPTIONS = (5, 15, 30, 60)
 ACTIVE = ('Pending', 'Snoozed')
@@ -135,7 +136,8 @@ def _candidate(*, kind: str, task: Mapping, source_id: int, target: datetime,
         note = (f'{priority}-priority {noun} deadline is approaching. '
                 f'Due {target:%d %b %Y, %I:%M %p} (MYT).')
     else:
-        note = (f'Study session begins {target:%d %b %Y, %I:%M %p} (MYT). '
+        activity = activity_of(task.get('category'), task.get('title'))   # version 1.10
+        note = (f'{activity} (academic task) begins {target:%d %b %Y, %I:%M %p} (MYT). '
                 'Check your planned work and study preferences.')
     return {'event_key':key,'kind':kind,'task_id':int(task['id']),
             'study_block_id':source_id if kind=='Study session' else None,

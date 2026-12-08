@@ -134,4 +134,4 @@ def test_busy_with_nothing_booked(db_path):
 def test_daily_limit_is_respected_in_free_time(db_path):
     assert get_preferences(path=db_path)  # defaults exist
     text = ask('When am I free today?', db_path)['text']
-    assert text.startswith('**When you are free to study (today')
+    assert text.startswith('**Your spare time (today')

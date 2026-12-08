@@ -2,7 +2,7 @@
 
 Capstone Project 2 final prototype (single-user, local). Launch with:
     streamlit run app.py
-All deadlines, events, study sessions and reminders use Asia/Kuala_Lumpur (MYT) time.
+All deadlines, events, academic tasks (planned time) and reminders use Asia/Kuala_Lumpur (MYT) time.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from src.calendar_service import calendar_items, day_agenda, day_timeline, ics_export
+from src.calendar_service import SPARE_TIME, calendar_items, day_agenda, day_timeline, ics_export
 from src.chatbot_service import (ChatbotError, after_change_follow_ups, answer_question, apply_action,
                                  is_local_endpoint, llm_settings, pending_summary, schedule_preview)
 from src.data_service import export_all_data, reset_all_data
@@ -39,12 +39,27 @@ from src.scheduling_service import (DEFAULT_BLOCK_MINUTES, daily_limit, delete_s
 from src import browser_backup, nlu_service, public_mode
 from src.security import attempt_unlock, configured_passcode, lockout_remaining
 from src.storage import TIME_ZONE, init_db, local_now, record_activity, set_database_resolver
-from src.task_service import (CATEGORIES, STATUSES, calculate_metrics, create_task, delete_tasks, due_soon,
+from src.task_service import (ACTIVITY_ICONS, CATEGORIES, DO_ASSIGNMENT, OTHER_TASK, STATUSES, STUDY_REVISE,
+                              calculate_metrics, create_task, delete_tasks, due_soon,
                               find_duplicates, get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
-APP_VERSION = '1.9 (CP2 final)'
-KIND_COLOURS = {'Fixed event': '#94A3B8', 'Study session': '#2563EB', 'Deadline': '#DC2626'}
+APP_VERSION = '1.10 (CP2 final)'
+# Version 1.10: planned academic tasks are coloured by what they are for (Do assignment / Study / revise / Other).
+KIND_COLOURS = {'Fixed event': '#94A3B8', 'Do assignment': '#2563EB', 'Study / revise': '#B45309',
+                'Other task': '#0F766E', 'Deadline': '#DC2626'}
+NOW_COLOUR = '#EA580C'
+
+
+def shown_kind(item: dict) -> str:
+    """'Fixed event', 'Deadline', or the activity of a planned academic task (version 1.10)."""
+    return item.get('activity') or item['kind']
+
+
+def block_type(block: dict) -> str:
+    """'📝 Do assignment' for a planned or suggested block (version 1.10)."""
+    kind = block.get('activity') or OTHER_TASK
+    return f'{ACTIVITY_ICONS[kind]} {kind}'
 DATA_ERRORS = (ValueError, LookupError, sqlite3.Error)
 
 
@@ -167,7 +182,7 @@ def complete_selected(ids: list[int], key: str, container=None) -> None:
         for tid in ids:
             set_task_status(tid, 'Completed', now=now)
         clear_ticks(key)
-        flash_success(f'{len(ids)} task(s) marked as completed. Their future study sessions were released.')
+        flash_success(f'{len(ids)} task(s) marked as completed. Their planned academic tasks were released.')
 
 
 def selectable_table(rows: list[dict], key: str) -> list[int]:
@@ -215,7 +230,7 @@ def delete_selected(ids: list[int], names: dict[int, str], noun: str, delete, ke
 
 
 def delete_each(delete_one):
-    """Delete items one by one (study sessions, fixed events); returns how many were deleted."""
+    """Delete items one by one (planned academic tasks, fixed events); returns how many were deleted."""
     def run(ids: list[int]) -> int:
         count = 0
         for item_id in ids:
@@ -231,12 +246,12 @@ def delete_each(delete_one):
 def session_done_button(block: dict, key: str, container=None) -> None:
     target = container or st
     if block.get('completed_at'):
-        if target.button('↩ Not done', key=f'{key}_undo_{block["id"]}', help='Undo “done” for this session.'):
+        if target.button('↩ Not done', key=f'{key}_undo_{block["id"]}', help='Undo “done” for this academic task.'):
             set_block_done(block['id'], False, now=local_now())
-            flash_success('Session marked as not done.')
-    elif target.button('✓ Done', key=f'{key}_done_{block["id"]}', help='I studied in this session.'):
+            flash_success('Academic task marked as not done.')
+    elif target.button('✓ Done', key=f'{key}_done_{block["id"]}', help='I did this academic task.'):
         set_block_done(block['id'], True, now=local_now())
-        flash_success(f"Session for “{block['task_title']}” marked as done. Its time counts as studied.")
+        flash_success(f"{block_type(block)} for “{block['task_title']}” marked as done. Its time counts as done.")
 
 
 SORT_KEYS = {'Priority (highest first)': None,
@@ -261,7 +276,13 @@ def task_rows(tasks: list[dict], now: datetime, sort: str = 'Priority (highest f
 def agenda_rows(items: list[dict]) -> list[dict]:
     return [{'Time': (i['start'].strftime('%I:%M %p') if i['kind'] == 'Deadline'
                       else f"{i['start']:%I:%M %p} – {i['end']:%I:%M %p}"),
-             'Type': i['kind'], 'Item': i['title'], 'Detail': i['detail']} for i in items]
+             'Type': (f"{ACTIVITY_ICONS[i['activity']]} {i['activity']}" if i.get('activity') else i['kind']),
+             'Item': i['title'], 'Detail': i['detail']} for i in items]
+
+
+def reminder_kind(kind: str) -> str:
+    """Reminders of planned time are stored as 'Study session'; shown as 'Academic task' (version 1.10)."""
+    return 'Academic task' if kind == 'Study session' else kind
 
 
 def pct_text(value: float | None) -> str:
@@ -276,10 +297,11 @@ GETTING_STARTED = dedent('''
     2. **Add tasks** in ✅ Task Management — assignments, exams, projects or personal activities — with a deadline
        and a time estimate.
     3. **See what to do first** on this Home page (the 🛠️ Technical section explains each rank).
-    4. **Plan your study time** in 📆 Schedule Recommendations, then keep or edit the suggested blocks, and check
-       them in 🗓️ Weekly Calendar.
+    4. **Plan your study time** in 📆 Schedule Recommendations (📝 do assignment, 📖 study / revise), then keep or
+       edit the suggestions, and check them in 🗓️ Weekly Calendar.
     5. **Ask the assistant** in 💬 AI Chatbot, e.g. “Help me plan my day” or “I have an exam next week”.
-    6. **Tick off your work:** mark study sessions ✓ Done and tasks completed, so StudyFlow knows what is left.
+    6. **Tick off your work:** mark planned academic tasks ✓ Done and tasks completed, so StudyFlow knows what is
+       left.
 
     Reminders appear in 🔔 Reminder Centre while the app is open. Your study hours and days are in ⚙️ Preferences.''')
 
@@ -329,15 +351,16 @@ def dashboard() -> None:
                         and b['status'] != 'Completed']
         started = [b for b in today_blocks if datetime.fromisoformat(b['start_at']) <= now]
         if started:   # version 1.4: tick off sessions without leaving the dashboard
-            st.caption('Finished a study session? Mark it done so its time counts as studied.')
+            st.caption('Finished a planned academic task? Mark it done so its time counts as done.')
             for blk in started[-4:]:
                 text_col, button_col = st.columns([3, 1], vertical_alignment='center')
                 state = '✅ ' if blk.get('completed_at') else ''
-                text_col.write(f"{state}{blk['task_title']} · {datetime.fromisoformat(blk['start_at']):%I:%M %p}–"
+                text_col.write(f"{state}{block_type(blk)}: {blk['task_title']} · "
+                               f"{datetime.fromisoformat(blk['start_at']):%I:%M %p}–"
                                f"{datetime.fromisoformat(blk['end_at']):%I:%M %p}")
                 session_done_button(blk, 'dash', button_col)
         if not today_blocks and any(t['status'] != 'Completed' for t in tasks):
-            # Version 1.4: suggest today's study blocks right here, one click to save them.
+            # Version 1.4: suggest today's academic tasks right here, one click to save them.
             try:
                 suggested = [b for b in schedule_preview(now=now)['blocks']
                              if datetime.fromisoformat(b['start_at']).date() == now.date()]
@@ -345,11 +368,12 @@ def dashboard() -> None:
                 suggested = []
             if suggested:
                 with st.container(border=True):
-                    st.markdown("**💡 Suggested study blocks for today** (not saved yet)")
-                    show_table([{'Task': b['task_title'], 'Time': f"{datetime.fromisoformat(b['start_at']):%I:%M %p}"
+                    st.markdown("**💡 Suggested academic tasks for today** (not saved yet)")
+                    show_table([{'Type': block_type(b), 'Task': b['task_title'],
+                                 'Time': f"{datetime.fromisoformat(b['start_at']):%I:%M %p}"
                                  f" – {datetime.fromisoformat(b['end_at']):%I:%M %p}",
                                  'Priority': b['priority_level']} for b in suggested])
-                    if st.button("💾 Save today's suggested blocks", type='primary', key='dash_save_today'):
+                    if st.button("💾 Save today's suggestions", type='primary', key='dash_save_today'):
                         try:
                             count = save_study_blocks([{k: b[k] for k in ('task_id', 'start_at', 'end_at')}
                                                        for b in suggested], now=local_now(),
@@ -357,14 +381,14 @@ def dashboard() -> None:
                         except DATA_ERRORS as exc:
                             st.error(f'Could not save: {exc}')
                         else:
-                            flash_success(f'Saved {count} study block(s) for today. You will get a reminder '
+                            flash_success(f'Saved {count} academic task(s) for today. You will get a reminder '
                                           'before each one.')
             else:
-                st.caption('No free study time is left today. Use “Plan study” to plan the coming days.')
+                st.caption('No spare time is left today. Use “Plan study” to plan the coming days.')
         missed = missed_sessions(now)
         if missed:
-            st.warning(f'{len(missed)} study session(s) in the last two weeks have passed without being marked '
-                       'done. If you studied then, mark them done in Schedule Recommendations; otherwise re-plan '
+            st.warning(f'{len(missed)} planned academic task(s) in the last two weeks have passed without being marked '
+                       'done. If you did them, mark them done in Schedule Recommendations; otherwise re-plan '
                        'the missed time.')
             st.button('🔁 Re-plan missed work', key='dash_replan', on_click=go_to,
                       args=('📆 Schedule Recommendations',), kwargs={'replan_request': True})
@@ -420,13 +444,13 @@ def dashboard() -> None:
             st.info('Quiet hours are active; due reminders are held until they end.')
         elif reminders_due:
             st.warning(f'{len(reminders_due)} reminder(s) due now — open the Reminder Centre.')
-            show_table([{'Task': r['task_title'], 'Kind': r['kind'],
+            show_table([{'Task': r['task_title'], 'Kind': reminder_kind(r['kind']),
                          'Target (MYT)': fmt_dt(r['target_at'])} for r in reminders_due[:5]])
         else:
             st.success('No reminders are currently due.')
     st.divider()
     upcoming = [b for b in list_study_blocks() if datetime.fromisoformat(b['end_at']) >= now]
-    st.caption(f'{len(upcoming)} upcoming study session(s) saved. Reminders appear while the app is open '
+    st.caption(f'{len(upcoming)} upcoming academic task(s) planned. Reminders appear while the app is open '
                'or refreshed; operating-system push notifications are outside the prototype scope.')
 
 
@@ -534,9 +558,9 @@ def task_management() -> None:
                                                value=task['estimated_minutes'], step=15)
                 new_difficulty = st.slider('Edit difficulty', 1, 5, value=task['difficulty'])
             new_status = st.selectbox('Task status', STATUSES, index=STATUSES.index(task['status']))
-            release = st.checkbox('Remove saved study sessions that no longer fit', key=f'release_{selected_id}',
+            release = st.checkbox('Remove planned academic tasks that no longer fit', key=f'release_{selected_id}',
                                   help='Needed when an earlier deadline or a shorter estimate leaves saved '
-                                       'sessions after the deadline or more planned time than the estimate.')
+                                       'academic tasks after the deadline or more planned time than the estimate.')
             if st.form_submit_button('Save changes', type='primary'):
                 try:
                     removed = update_task(selected_id, title=new_title, description=new_desc,
@@ -547,12 +571,12 @@ def task_management() -> None:
                 except DATA_ERRORS as exc:
                     st.error(str(exc))
                 else:
-                    flash_success('Task updated.' + (f' {removed} saved study session(s) that no longer fit were '
+                    flash_success('Task updated.' + (f' {removed} planned academic task(s) that no longer fit were '
                                                      'removed; generate a new plan if you need more time.'
                                                      if removed else ''))
         if task['status'] != 'Completed' and st.button('✓ Mark completed', key=f'done_{selected_id}'):
             set_task_status(selected_id, 'Completed', now=local_now())
-            flash_success('Task marked as completed. Future study sessions for it were released.')
+            flash_success('Task marked as completed. Its future planned academic tasks were released.')
 
 
 # --------------------------------------------------------------------- prioritisation
@@ -646,16 +670,16 @@ def schedule_recommendations() -> None:
              f"**Break:** {preferences['break_minutes']} min · **Gap around classes:** "
              f"{event_gap(preferences)} min · **Daily limit:** "
              + (f'{limit / 60:g} h of study per day' if limit else 'none')
-             + ' · fixed events (with the gap before and after) and saved sessions are treated as busy.')
+             + ' · fixed events (with the gap before and after) and saved academic tasks are treated as busy.')
     missed = missed_sessions(now)
     if missed:
         with st.container(border=True):
-            st.warning(f'**{len(missed)} missed or past study session(s)** for unfinished tasks that were not marked '
-                       'done. If you studied then, press **✓ Done** below so the time counts. Otherwise a new plan '
+            st.warning(f'**{len(missed)} missed or past academic task(s)** for unfinished tasks that were not marked '
+                       'done. If you did them, press **✓ Done** below so the time counts. Otherwise a new plan '
                        'places the remaining time in your next free slots before each deadline.')
             for blk in missed[:6]:
                 text_col, button_col = st.columns([4, 1], vertical_alignment='center')
-                text_col.write(f"{blk['task_title']} · was planned {fmt_dt(blk['start_at'])}")
+                text_col.write(f"{block_type(blk)}: {blk['task_title']} · was planned {fmt_dt(blk['start_at'])}")
                 session_done_button(blk, 'missed', button_col)
             replan = st.button('🔁 Re-plan missed work', type='primary', key='replan_missed')
     else:
@@ -675,9 +699,9 @@ def schedule_recommendations() -> None:
             make_plan(tasks, preferences, now, days=days, block_max=block_max, strategy=strategy)
     preview = st.session_state.get('plan_preview')
     if preview:
-        st.subheader('Recommended blocks — review before saving')
+        st.subheader('Suggested academic tasks — review before saving')
         a, b, c, d = st.columns(4)
-        a.metric('Proposed blocks', len(preview['blocks']))
+        a.metric('Suggested', len(preview['blocks']))
         b.metric('Allocated time', f"{preview['allocated_minutes']} min")
         c.metric('Outstanding time covered', f"{preview['allocation_percent']:.1f}%")
         d.metric('Strategy used', preview['strategy_label'])
@@ -687,22 +711,24 @@ def schedule_recommendations() -> None:
             st.caption('Auto mode compared both orderings and kept the one that fits more work before deadlines:')
             show_table(alt_rows)
         if preview['blocks']:
-            st.warning('⚠️ **These blocks are not saved yet.** Press **Save selected study blocks** below to add '
+            st.warning('⚠️ **These academic tasks are not saved yet.** Press **Save selected academic tasks** below to add '
                        'them to your calendar and get reminders.')
-            st.write('Change **Start / End** with the date-time picker or untick **Include** to reject a block. '
-                     'Every selected block is re-validated before saving.')
-            editable = pd.DataFrame([{'Include': True, 'Task': blk['task_title'],
+            st.write('Each suggestion says what it is for: **📝 Do assignment** (assignments, reports, projects) or '
+                     '**📖 Study / revise** (exams, quizzes, reading). '
+                     'Change **Start / End** with the date-time picker or untick **Include** to reject one. '
+                     'Every selected one is re-checked before saving.')
+            editable = pd.DataFrame([{'Include': True, 'Type': block_type(blk), 'Task': blk['task_title'],
                                       'Priority': f"{blk['priority_level']} ({blk['priority_score']:.1f})",
                                       'Start (MYT)': datetime.fromisoformat(blk['start_at']),
                                       'End (MYT)': datetime.fromisoformat(blk['end_at']),
                                       'Minutes': blk['duration_minutes']} for blk in preview['blocks']])
             picker = {'format': 'ddd D MMM YYYY, HH:mm', 'step': 900}
             edited = st.data_editor(editable, hide_index=True, width='stretch', num_rows='fixed',
-                                    disabled=['Task', 'Priority', 'Minutes'],
+                                    disabled=['Type', 'Task', 'Priority', 'Minutes'],
                                     column_config={'Start (MYT)': st.column_config.DatetimeColumn('Start (MYT)', **picker),
                                                    'End (MYT)': st.column_config.DatetimeColumn('End (MYT)', **picker)},
                                     key=f"plan_editor_{st.session_state.get('plan_preview_version', 0)}")
-            if st.button('Save selected study blocks', type='primary'):
+            if st.button('Save selected academic tasks', type='primary'):
                 chosen, edited_count = [], 0
                 for idx, row in enumerate(edited.to_dict(orient='records')):
                     if not row['Include']:
@@ -719,9 +745,9 @@ def schedule_recommendations() -> None:
                     st.info('If the preview is old, generate a new plan. If a conflict exists, adjust the times.')
                 else:
                     st.session_state.pop('plan_preview', None)
-                    flash_success(f'Saved {count} study block(s).')
+                    flash_success(f'Saved {count} academic task(s).')
         else:
-            st.info('No additional study blocks could be proposed. Tasks may be fully planned, overdue, '
+            st.info('No more academic tasks could be suggested. Tasks may be fully planned, overdue, '
                     'or outside your available hours.')
         if preview['unscheduled']:
             st.warning('Some study time could not be allocated before deadlines or within the horizon.')
@@ -731,14 +757,15 @@ def schedule_recommendations() -> None:
             st.session_state.pop('plan_preview', None)
             st.rerun()
     st.divider()
-    st.subheader('Saved study sessions')
+    st.subheader('Saved academic tasks')
     blocks = list_study_blocks()
     open_ids = {t['id'] for t in tasks if t['status'] != 'Completed'}
     if not blocks:
-        st.info('No study sessions saved yet. Generate a recommendation and accept the blocks you want.')
+        st.info('No academic tasks saved yet. Generate a recommendation and accept the ones you want.')
     else:
         studied = done_minutes(blocks)
-        ticked = selectable_table([{'ID': blk['id'], 'Task': blk['task_title'], 'Start (MYT)': fmt_dt(blk['start_at']),
+        ticked = selectable_table([{'ID': blk['id'], 'Type': block_type(blk), 'Task': blk['task_title'],
+                                    'Start (MYT)': fmt_dt(blk['start_at']),
                                     'End (MYT)': fmt_dt(blk['end_at']),
                                     'Status': ('✅ Done' if blk.get('completed_at') else
                                                'Upcoming' if datetime.fromisoformat(blk['end_at']) > now else
@@ -746,28 +773,28 @@ def schedule_recommendations() -> None:
                                                else 'Missed or past')}
                                    for blk in blocks], 'block_table')
         delete_selected(ticked, {blk['id']: f"#{blk['id']} · {blk['task_title']} · {fmt_dt(blk['start_at'])}"
-                                 for blk in blocks}, 'study session',
+                                 for blk in blocks}, 'academic task',
                         delete_each(lambda bid: delete_study_block(bid, now=local_now())), 'block_table')
-        st.caption('Tick the boxes in front of rows to delete several saved sessions at once.')
+        st.caption('Tick the boxes in front of rows to delete several saved academic tasks at once.')
         if studied:
-            st.caption('Studied so far (sessions marked done): ' + ', '.join(
+            st.caption('Done so far (academic tasks marked done): ' + ', '.join(
                 f"{next(b['task_title'] for b in blocks if b['task_id'] == tid)} {mins} min"
                 for tid, mins in studied.items()) + '. Done time counts towards each task’s estimate.')
-        choices = {f"#{blk['id']} · {blk['task_title']} · {fmt_dt(blk['start_at'])}"
+        choices = {f"#{blk['id']} · {block_type(blk)}: {blk['task_title']} · {fmt_dt(blk['start_at'])}"
                    + (' · done' if blk.get('completed_at') else ''): blk for blk in blocks}
-        item = choices[st.selectbox('Choose a saved session', list(choices), key='saved_block_choice')]
+        item = choices[st.selectbox('Choose a saved academic task', list(choices), key='saved_block_choice')]
         if datetime.fromisoformat(item['start_at']) <= now or item.get('completed_at'):
             session_done_button(item, 'saved')
         a = datetime.fromisoformat(item['start_at'])
         b = datetime.fromisoformat(item['end_at'])
         with st.form(f'reschedule_{item["id"]}'):
-            st.caption('Move a saved session. Study hours, deadline, fixed events, breaks and the task '
+            st.caption('Move a saved academic task. Study hours, deadline, fixed events, breaks and the task '
                        'estimate are re-checked.')
             col1, col2, col3 = st.columns(3)
-            day = col1.date_input('Session date', value=a.date())
-            start = col2.time_input('Session start', value=a.time())
-            finish = col3.time_input('Session end', value=b.time())
-            if st.form_submit_button('Save adjusted session'):
+            day = col1.date_input('Date', value=a.date())
+            start = col2.time_input('Start', value=a.time())
+            finish = col3.time_input('End', value=b.time())
+            if st.form_submit_button('Save new time'):
                 try:
                     reschedule_study_block(item['id'], start_at=join_datetime(day, start),
                                            end_at=join_datetime(day, finish), now=local_now())
@@ -775,23 +802,28 @@ def schedule_recommendations() -> None:
                     st.error(str(exc))
                 else:
                     st.session_state.pop('plan_preview', None)
-                    flash_success('Study session updated.')
+                    flash_success('Academic task moved.')
     with st.expander('How are recommendations calculated?'):
         st.markdown(dedent('''
         1. Rank unfinished tasks with the explainable priority score.
         2. Subtract future saved study minutes from each task's estimated duration.
         3. Search 15-minute steps for the earliest free period inside your preferred study hours.
-        4. Reject periods that overlap fixed events, saved sessions (plus your break) or pass the deadline.
+        4. Reject periods that overlap fixed events (plus the gap kept around them), saved academic tasks (plus your
+           break) or pass the deadline.
         5. Split long tasks into blocks no longer than the chosen maximum.
         6. **Auto** also tries earliest-deadline-first and keeps it only if it leaves less work unscheduled.
         7. Only your chosen study days are used. A gap of your break length is kept between blocks.
         8. At most your **daily limit** (4 hours by default, set in Preferences) is planned per day, and each task
            first gets at most 2 hours a day so long tasks are spread over several days.
         9. For an exam task, the two hours after the exam time are kept free.
-        10. Sessions you mark **✓ Done** count as studied. Missed sessions that are not marked done are not
+        10. Academic tasks you mark **✓ Done** count as done. Missed ones that are not marked done are not
             counted, so **Re-plan missed work** moves that time to the next free slots.
 
-        **Limitations:** a greedy heuristic, not a globally optimal optimiser. Saved sessions are plans,
+        11. Each suggestion is labelled **📝 Do assignment** (Assignment and Project tasks) or **📖 Study / revise**
+            (Exam and Study tasks, or a title such as “quiz revision”); Personal and Other tasks are read from
+            the title.
+
+        **Limitations:** a greedy heuristic, not a globally optimal optimiser. Saved academic tasks are plans,
         not proof that work was completed.'''))
 
 
@@ -803,7 +835,7 @@ def calendar_chart(items: list[dict], start: date, days: int) -> alt.Chart:
         s, e = it['start'], it['end']
         start_h = s.hour + s.minute / 60
         end_h = start_h if it['kind'] == 'Deadline' else (e.hour + e.minute / 60 if e.date() == s.date() else 24.0)
-        rows.append({'Day': s.strftime('%a %d %b'), 'Start': start_h, 'End': end_h, 'Kind': it['kind'],
+        rows.append({'Day': s.strftime('%a %d %b'), 'Start': start_h, 'End': end_h, 'Kind': shown_kind(it),
                      'Title': it['title'], 'Detail': it['detail'],
                      'When': s.strftime('%I:%M %p') if it['kind'] == 'Deadline'
                      else f"{s:%I:%M %p} – {e:%I:%M %p}"})
@@ -835,9 +867,12 @@ def calendar_chart(items: list[dict], start: date, days: int) -> alt.Chart:
 
 
 # Version 1.9: one day as a timeline chart (Home page and the daily agenda of the Weekly Calendar).
-LANE_COLOURS = {'Class / event': '#94A3B8', 'Study session': '#2563EB', 'Free to study': '#86EFAC',
-                'Deadline': '#DC2626'}
-LANE_TEXT = {'Class / event': '#1E293B', 'Study session': '#FFFFFF', 'Free to study': '#14532D'}
+# Version 1.10: academic tasks get a lane per activity; "Free to study" is now "Spare time".
+LANE_COLOURS = {'Class / event': KIND_COLOURS['Fixed event'], DO_ASSIGNMENT: KIND_COLOURS[DO_ASSIGNMENT],
+                STUDY_REVISE: KIND_COLOURS[STUDY_REVISE], OTHER_TASK: KIND_COLOURS[OTHER_TASK],
+                SPARE_TIME: '#86EFAC', 'Deadline': KIND_COLOURS['Deadline']}
+LANE_TEXT = {'Class / event': '#1E293B', DO_ASSIGNMENT: '#FFFFFF', STUDY_REVISE: '#FFFFFF', OTHER_TASK: '#FFFFFF',
+             SPARE_TIME: '#14532D'}
 
 
 def _fit_label(title: str, hours: float) -> str:
@@ -849,14 +884,14 @@ def _fit_label(title: str, hours: float) -> str:
 
 
 def day_chart(timeline: dict, day: date, now: datetime) -> alt.LayerChart:
-    """Classes, study sessions, free study time and deadlines of one day on a single time axis."""
+    """Classes, academic tasks (by activity), spare time and deadlines of one day on a single time axis."""
     rows = []
     for r in timeline['rows']:
         s, e = r['start'], r['end']
         start_h = s.hour + s.minute / 60
         deadline = r['lane'] == 'Deadline'
         end_h = start_h if deadline else (e.hour + e.minute / 60 if e.date() == s.date() else 24.0)
-        name = hours_text((e - s).total_seconds() // 60) if r['lane'] == 'Free to study' else r['title']
+        name = hours_text((e - s).total_seconds() // 60) if r['lane'] == SPARE_TIME else r['title']
         rows.append({'Lane': r['lane'], 'Start': start_h, 'End': end_h, 'Title': r['title'], 'Detail': r['detail'],
                      'Name': name, 'When': f'{s:%I:%M %p}' if deadline else f'{s:%I:%M %p} – {e:%I:%M %p}'})
     frame = pd.DataFrame(rows, columns=['Lane', 'Start', 'End', 'Title', 'Detail', 'Name', 'When'])
@@ -868,7 +903,8 @@ def day_chart(timeline: dict, day: date, now: datetime) -> alt.LayerChart:
     hi = max(hi, lo + 1)
     frame['Label'] = [_fit_label(t, e - s) for t, s, e in zip(frame['Name'], frame['Start'], frame['End'])]
     frame['Mid'] = (frame['Start'] + frame['End']) / 2
-    lanes = list(LANE_COLOURS)
+    present = set(frame['Lane'])     # 'Other task' only when the day has one
+    lanes = [lane for lane in LANE_COLOURS if lane != OTHER_TASK or lane in present]
     y = alt.Y('Lane:N', sort=lanes, scale=alt.Scale(domain=lanes), title=None,
               axis=alt.Axis(labelFontSize=12, labelLimit=140))
     x = alt.X('Start:Q', scale=alt.Scale(domain=[lo, hi]), title='Time of day (MYT)',
@@ -877,7 +913,8 @@ def day_chart(timeline: dict, day: date, now: datetime) -> alt.LayerChart:
                   "datum.value < 12 ? datum.value + ' AM' : (datum.value - 12) + ' PM'"),
                   grid=True, gridColor='#E2E8F0'))
     tooltip = ['Lane', 'Title', 'When', 'Detail']
-    colour = alt.Color('Lane:N', scale=alt.Scale(domain=lanes, range=list(LANE_COLOURS.values())), legend=None)
+    colour = alt.Color('Lane:N', scale=alt.Scale(domain=lanes, range=[LANE_COLOURS[lane] for lane in lanes]),
+                       legend=None)
     base = alt.Chart(frame).encode(y=y, color=colour, tooltip=tooltip)
     bars = base.transform_filter(alt.datum.Lane != 'Deadline').mark_bar(
         cornerRadius=4, height={'band': 0.7}, stroke='white', strokeWidth=2).encode(x=x, x2='End:Q')
@@ -890,32 +927,37 @@ def day_chart(timeline: dict, day: date, now: datetime) -> alt.LayerChart:
     layers = [bars, *texts, diamonds]
     now_h = now.hour + now.minute / 60
     if day == now.date() and lo <= now_h <= hi:
-        marker = pd.DataFrame({'Start': [now_h], 'Text': [f'Now {now:%I:%M %p}']})
-        layers.append(alt.Chart(marker).mark_rule(color='#0F172A', strokeDash=[4, 3], size=1.5).encode(
-            x=alt.X('Start:Q', scale=alt.Scale(domain=[lo, hi]))))
-        layers.append(alt.Chart(marker).mark_text(align='left', baseline='top', dx=4, dy=2, fontSize=11,
-                                                  color='#0F172A').encode(
-            x=alt.X('Start:Q', scale=alt.Scale(domain=[lo, hi])), y=alt.value(0), text='Text:N'))
-    return alt.layer(*layers).properties(height=230)
+        # Version 1.10: the current time is an orange badge above the chart (it covers nothing) with a line drawn
+        # behind the bars, so it shows in the gaps without hiding a bar or its label.
+        marker = pd.DataFrame({'Start': [now_h], 'Text': [f'▼ Now {now:%I:%M %p}']})
+        at = alt.X('Start:Q', scale=alt.Scale(domain=[lo, hi]))
+        align = 'left' if now_h - lo < (hi - lo) * 0.12 else 'right' if hi - now_h < (hi - lo) * 0.12 else 'center'
+        nudge = {'left': -5, 'center': 0, 'right': 5}[align]
+        layers.insert(0, alt.Chart(marker).mark_rule(color=NOW_COLOUR, size=2.5, opacity=0.9).encode(x=at))
+        layers.append(alt.Chart(marker).mark_text(
+            align=align, baseline='bottom', dx=nudge, dy=-4, fontSize=13, fontWeight='bold', color=NOW_COLOUR
+        ).encode(x=at, y=alt.value(0), text='Text:N'))
+    return alt.layer(*layers).properties(height=40 * len(lanes) + 95, padding={'top': 26, 'left': 5, 'right': 12,
+                                                                                 'bottom': 5})
 
 
 def show_day_chart(day: date, now: datetime, *, key: str) -> None:
     """The day chart with a one-line summary under it (version 1.9)."""
     timeline = day_timeline(day=day, now=now)
     if not timeline['rows']:
-        st.caption(f'Nothing on {day:%A %d %B} and no study time left within your study hours.')
+        st.caption(f'Nothing on {day:%A %d %B} and no spare time left within your study hours.')
         return
     st.altair_chart(day_chart(timeline, day, now), width='stretch', key=key)
-    counts = {lane: sum(r['lane'] == lane for r in timeline['rows']) for lane in ('Class / event', 'Study session',
-                                                                                   'Deadline')}
+    counts = {lane: sum(r['lane'] == lane for r in timeline['rows']) for lane in LANE_COLOURS}
     free, opened = timeline['free_minutes'], timeline['open_minutes']
     left = hours_text(free) if free else 'none'
     if free < opened:
-        left += f' (your daily study limit; the green slots add up to {hours_text(opened)})'
-    st.caption(f"{counts['Class / event']} class(es) or event(s) · {counts['Study session']} study session(s) · "
-               f"{counts['Deadline']} deadline(s) · study time left: {left}."
-               + (' The dashed line is now.' if day == now.date() else '')
-               + ' Green is free time you can still study in (the gap around classes is left out). Hover for details.')
+        left += f' (your daily study limit; the spare time adds up to {hours_text(opened)})'
+    planned = ' · '.join(f'{counts[k]} {k.lower()}' for k in (DO_ASSIGNMENT, STUDY_REVISE, OTHER_TASK) if counts[k])
+    st.caption(f"{counts['Class / event']} class(es) or event(s) · " + (planned or 'no academic tasks planned')
+               + f" · {counts['Deadline']} deadline(s) · study time left: {left}."
+               + (' The orange line is now.' if day == now.date() else '')
+               + ' Green is spare time (the gap around classes is left out). Hover for details.')
 
 
 def hours_text(minutes: int) -> str:
@@ -936,7 +978,8 @@ def when_due(task: dict, now: datetime) -> str:
 def weekly_calendar() -> None:
     now = local_now()
     st.title('🗓️ Weekly calendar')
-    st.caption('Classes and commitments, saved study sessions and deadlines in one view (FR6).')
+    st.caption('Classes and commitments, saved academic tasks (📝 do assignment, 📖 study / revise) and deadlines '
+               'in one view (FR6).')
     # Version 1.4: a rolling 7-day view that starts today (so on a Sunday the coming week is visible),
     # moved 7 days at a time.
     offset = st.session_state.get('calendar_week_offset', 0)
@@ -958,8 +1001,8 @@ def weekly_calendar() -> None:
         st.info('Nothing in these 7 days yet. Add fixed events, tasks with deadlines, or save a study plan.')
     else:
         st.altair_chart(calendar_chart(items, start, 7), width='stretch')
-        counts = {k: sum(i['kind'] == k for i in items) for k in KIND_COLOURS}
-        st.caption(' · '.join(f'{v} {k.lower()}(s)' for k, v in counts.items())
+        counts = {k: sum(shown_kind(i) == k for i in items) for k in KIND_COLOURS}
+        st.caption(' · '.join(f'{v} {k.lower()}' for k, v in counts.items() if v or k in ('Fixed event', 'Deadline'))
                    + ' in these 7 days. ◆ marks a deadline. Hover for details.')
     day_options = [start + timedelta(days=i) for i in range(7)]
     default = day_options.index(now.date()) if now.date() in day_options else 0
@@ -973,9 +1016,9 @@ def weekly_calendar() -> None:
         st.caption(f'No items on {chosen:%A %d %B}.')
     st.divider()
     st.subheader('📲 Get alerts on your phone')
-    st.write('Download your classes, saved study sessions and deadlines for the next 60 days as a calendar file '
+    st.write('Download your classes, saved academic tasks and deadlines for the next 60 days as a calendar file '
              'and import it into Google Calendar, Outlook or your phone calendar. It then alerts you 15 minutes '
-             'before each study session and one day and one hour before each deadline, even when StudyFlow is '
+             'before each academic task and one day and one hour before each deadline, even when StudyFlow is '
              'closed.')
     st.download_button('⬇️ Download calendar file (.ics)', data=ics_export(now=now),
                        file_name='studyflow_calendar.ics', mime='text/calendar')
@@ -987,7 +1030,7 @@ def weekly_calendar() -> None:
 def reminder_centre() -> None:
     now = local_now()
     st.title('🔔 Adaptive reminder centre')
-    st.caption('Priority-aware in-app reminders for deadlines and study sessions that adapt to your '
+    st.caption('Priority-aware in-app reminders for deadlines and planned academic tasks that adapt to your '
                'snooze and dismiss history (FR3).')
     cfg = get_reminder_settings()
     due = due_reminders(now=now)
@@ -1008,7 +1051,7 @@ def reminder_centre() -> None:
         st.success('No reminders currently require action.')
     for item in due:
         with st.container(border=True):
-            heading = f"{item['kind']} · {item['task_title']}"
+            heading = f"{reminder_kind(item['kind'])} · {item['task_title']}"
             (st.warning if item['priority_level'] == 'High' else st.info)(heading)
             st.write(item['explanation'])
             st.caption('Reminder due: ' + fmt_dt(item['scheduled_at']) + ' · Event/deadline: '
@@ -1037,16 +1080,16 @@ def reminder_centre() -> None:
         groups: dict[tuple, list[dict]] = {}
         for r in sorted(upcoming, key=lambda x: x['scheduled_at']):
             groups.setdefault((r['task_title'], r['kind'].split()[0], r['target_at']), []).append(r)
-        show_table([{'Task': title, 'For': 'Deadline' if kind.lower().startswith('deadline') else 'Study session',
-                     'Deadline/session (MYT)': fmt_dt(target),
+        show_table([{'Task': title, 'For': 'Deadline' if kind.lower().startswith('deadline') else 'Academic task',
+                     'Deadline / start (MYT)': fmt_dt(target),
                      'Reminders at (MYT)': ' · '.join(datetime.fromisoformat(r['scheduled_at']).strftime('%a %d %b %I:%M %p')
                                                        for r in items),
                      'Priority': items[0]['priority_level'],
                      'Status': 'Snoozed' if any(r['status'] == 'Snoozed' for r in items) else 'Pending'}
                     for (title, kind, target), items in sorted(groups.items(), key=lambda g: g[0][2])][:40])
-        st.caption(f'{len(upcoming)} reminder(s) for {len(groups)} deadline(s) and session(s).')
+        st.caption(f'{len(upcoming)} reminder(s) for {len(groups)} deadline(s) and academic task(s).')
     else:
-        st.caption('No scheduled upcoming reminders. Add tasks and future study sessions to generate alerts.')
+        st.caption('No scheduled upcoming reminders. Add tasks and plan academic tasks to generate alerts.')
     with st.expander('Reminder history and audit trail'):
         handled = 'Handled (acknowledged, dismissed, cancelled)'
         filter_status = st.selectbox('Show status', [handled, 'All', 'Pending', 'Snoozed', 'Acknowledged',
@@ -1055,7 +1098,7 @@ def reminder_centre() -> None:
                 [r for r in history if r['status'] not in ('Pending', 'Snoozed')] if filter_status == handled else
                 [r for r in history if r['status'] == filter_status])
         if rows:
-            show_table([{'Task': r['task_title'], 'Type': r['kind'], 'Reminder': fmt_dt(r['scheduled_at']),
+            show_table([{'Task': r['task_title'], 'Type': reminder_kind(r['kind']), 'Reminder': fmt_dt(r['scheduled_at']),
                          'Target': fmt_dt(r['target_at']), 'Status': r['status'], 'Snoozes': r['snooze_count']}
                         for r in sorted(rows, key=lambda x: x['id'], reverse=True)[:100]])
         else:
@@ -1064,7 +1107,7 @@ def reminder_centre() -> None:
         st.markdown(dedent('''
         1. **Priority-sensitive deadline reminders:** High priority — 24 h, 3 h and 30 min before the deadline;
            Medium — 3 h and 30 min; Low — 30 min.
-        2. **Study-session reminders:** 5, 15, 30 or 60 minutes before each saved session (your choice).
+        2. **Academic-task reminders:** 5, 15, 30 or 60 minutes before each saved academic task (your choice).
         3. **Adaptation:** two snoozes on a task move its final reminder from 30 to 60 minutes; two dismissals
            drop the earliest non-essential reminder. The closest deadline reminder is never removed.
         4. **Consistency:** reminders are reconciled each time the app runs; completing, deleting or rescheduling
@@ -1174,11 +1217,11 @@ def chatbot_page() -> None:
     if pending and pending['action'] == 'save_blocks':
         # Version 1.4: a plan suggestion can be saved straight from the chat. Typing a new question skips it.
         with st.container(border=True):
-            st.info(f"{pending['count']} suggested study block(s) are not saved yet: " + '; '.join(
-                f"{b['task_title']} {fmt_dt(b['start_at'])}" for b in pending['blocks'][:4])
+            st.info(f"{pending['count']} suggested academic task(s) are not saved yet: " + '; '.join(
+                f"{block_type(b)}: {b['task_title']} {fmt_dt(b['start_at'])}" for b in pending['blocks'][:4])
                 + ('…' if pending['count'] > 4 else '') + '.')
             ok_col, cancel_col = st.columns(2)
-            if ok_col.button(f"💾 Save these {pending['count']} block(s)", type='primary', key='chat_save_blocks'):
+            if ok_col.button(f"💾 Save these {pending['count']}", type='primary', key='chat_save_blocks'):
                 run_change(pending)
             if cancel_col.button('Not now', key='chat_skip_blocks'):
                 st.session_state.pop('chat_pending_action', None)
@@ -1286,7 +1329,7 @@ def evaluation_centre() -> None:
     st.title('🔬 Evaluation and verification centre')
     st.caption('Read-only integrity audit, reproducible AI scenario evaluation, SUS scoring and the survey results.')
     st.subheader('1 · Read-only data integrity audit')
-    st.write('Checks your saved tasks, study sessions and reminders without changing them.')
+    st.write('Checks your saved tasks, planned academic tasks and reminders without changing them.')
     if st.button('Run data integrity audit', type='primary'):
         try:
             st.session_state['audit_report'] = read_only_audit(now=local_now())
@@ -1298,7 +1341,7 @@ def evaluation_centre() -> None:
         col1, col2, col3 = st.columns(3)
         col1.metric('Checks passed', f"{sm['checks_passed']}/{sm['checks_total']}")
         col2.metric('Active tasks', sm['active'])
-        col3.metric('Saved study blocks', sm['study_blocks'])
+        col3.metric('Saved academic tasks', sm['study_blocks'])
         show_table(pd.DataFrame(report['checks']))
         st.caption(f"Snapshot: {report['audit_time_myt']} MYT. {report['scope']}")
         buffer = StringIO()
@@ -1424,7 +1467,7 @@ def survey_results() -> None:
 def fixed_schedule() -> None:
     st.title('📅 Fixed schedule and commitments')
     st.caption('Classes, exams and other unavailable times. The scheduler never plans study over them, and an '
-               'event that clashes with another event or a saved study session is refused with the reason.')
+               'event that clashes with another event or a saved academic task is refused with the reason.')
     if view_switch('event_view', EVENT_VIEWS) == 0:
         with st.form('event_form', clear_on_submit=True):
             title = st.text_input('Event title *', placeholder='e.g. Software Engineering lecture')
@@ -1475,7 +1518,7 @@ def fixed_schedule() -> None:
         event = choices[st.selectbox('Select fixed event', list(choices))]
         a, b = datetime.fromisoformat(event['start_at']), datetime.fromisoformat(event['end_at'])
         with st.form(f"edit_event_{event['id']}"):
-            st.caption('Edit this event. Clashes with other events or saved study sessions are checked.')
+            st.caption('Edit this event. Clashes with other events or saved academic tasks are checked.')
             new_title = st.text_input('Event title', value=event['title'])
             new_kind = st.selectbox('Event type', EVENT_TYPES, index=EVENT_TYPES.index(event['event_type']))
             c1, c2, c3 = st.columns(3)
@@ -1512,7 +1555,7 @@ def preferences_page() -> None:
         c1, c2, c3 = st.columns(3)
         start = c1.time_input('Earliest study time', key='pref_start')
         end = c2.time_input('Latest study time', key='pref_end')
-        break_mins = c3.number_input('Break between study blocks (min)', min_value=0, max_value=120,
+        break_mins = c3.number_input('Break between academic tasks (min)', min_value=0, max_value=120,
                                      value=prefs['break_minutes'], step=5)
         gap_mins = st.number_input('Gap before and after classes and fixed events (min)', min_value=0,
                                    max_value=120, value=int(prefs.get('event_gap_minutes', 15)), step=5,
@@ -1633,12 +1676,12 @@ def timetable_overview() -> None:
     row2 = st.columns(2)
     missed = missed_sessions(now)
     feature_card(row2[0], '📆 Schedule Recommendations', 'Let StudyFlow find free study time around your '
-                 'classes and deadlines, then save the blocks you want.',
-                 [f'**{len(upcoming)}** upcoming study session(s), **{_hours(planned_week)}** in the next 7 days',
+                 'classes and deadlines (📝 do assignment, 📖 study / revise), then save the ones you want.',
+                 [f'**{len(upcoming)}** upcoming academic task(s), **{_hours(planned_week)}** in the next 7 days',
                   f'Daily limit: **{limit / 60:g} h**' if limit else 'Daily limit: none',
-                  f'⚠️ **{len(missed)}** missed session(s) to mark done or re-plan' if missed
-                  else 'No missed sessions'], 'Open Schedule Recommendations →')
-    feature_card(row2[1], '🗓️ Weekly Calendar', 'See classes, study sessions and deadlines for the next 7 days, '
+                  f'⚠️ **{len(missed)}** missed academic task(s) to mark done or re-plan' if missed
+                  else 'Nothing missed'], 'Open Schedule Recommendations →')
+    feature_card(row2[1], '🗓️ Weekly Calendar', 'See classes, academic tasks and deadlines for the next 7 days, '
                  'and download them to your phone calendar.',
                  [f'**{len(today)}** item(s) today · **{len(items)}** in the next 7 days',
                   f"**{sum(i['kind'] == 'Deadline' for i in items)}** deadline(s) in the next 7 days",

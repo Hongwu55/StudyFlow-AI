@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from src.priority_service import rank_tasks
+from src.task_service import activity_of
 from src.storage import (checked_local, db_connection, log_activity, rows_to_dicts,
                          utc_stamp)
 
@@ -244,6 +245,7 @@ def _allocate(order: Sequence[Mapping], *, now: datetime, days: int, preferences
                     break
                 a, b = slot
                 block = {'task_id': task_id, 'task_title': task['title'],
+                         'activity': activity_of(task.get('category'), task['title']),
                          'priority_level': task['priority_level'],
                          'priority_score': task['priority_score'],
                          'start_at': a.isoformat(timespec='minutes'),
@@ -403,9 +405,12 @@ def free_study_minutes(*, now: datetime, days: int, preferences: Mapping,
 
 def list_study_blocks(*, path: str | Path | None = None) -> list[dict]:
     with db_connection(path) as conn:
-        return rows_to_dicts(conn.execute('''SELECT sb.*,t.title AS task_title,t.deadline,t.status
-            FROM study_blocks sb JOIN tasks t ON t.id=sb.task_id
+        rows = rows_to_dicts(conn.execute('''SELECT sb.*,t.title AS task_title,t.deadline,t.status,
+            t.category AS task_category FROM study_blocks sb JOIN tasks t ON t.id=sb.task_id
             ORDER BY sb.start_at,sb.id''').fetchall())
+    for row in rows:      # version 1.10: Do assignment / Study / revise / Other task
+        row['activity'] = activity_of(row['task_category'], row['task_title'])
+    return rows
 
 
 def _validated_candidates(conn, blocks: Sequence[Mapping], now: datetime,
