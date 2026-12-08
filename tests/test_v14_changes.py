@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from evaluation.ui_pages import SECTIONS, current_section, open_page, open_section
+from evaluation.ui_pages import MENU_KEYS, SECTIONS, current_section, menu_popover, open_page, open_section
 from src.calendar_service import calendar_items, ics_export
 from src.chatbot_service import answer_question, classify_intent, confirm_action, parse_due
 from src.event_service import create_event
@@ -249,7 +249,8 @@ def ui(tmp_path, monkeypatch):
 def test_menu_has_six_sections_with_technical_last(ui):
     _, start = ui
     app = start()
-    bar = [w.label for w in app.get('button') + app.get('menu_button') if (w.key or '').startswith('menu_')]
+    bar = [w.label for w in app.get('button') + app.get('menu_button') if w.key in MENU_KEYS.values()]
+    bar.append(menu_popover(app).proto.popover.label)                    # Manage Timetable (version 1.13)
     options = sorted(bar, key=lambda label: SECTIONS.index(label))
     assert options == list(SECTIONS) == ['🏠 Home', '🗂️ Manage Timetable', '💬 AI Chatbot', '🔔 Reminder Centre',
                        '⚙️ Preferences & Privacy', '🛠️ Technical']

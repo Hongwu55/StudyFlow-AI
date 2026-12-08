@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from evaluation.ui_pages import current_section, open_page
+from evaluation.ui_pages import current_section, open_page, open_timetable
 from src.chatbot_service import (answer_question, classify_intent, confirm_action, infer_category,
                                  propose_move_action, task_from_history)
 from src.event_service import create_event, list_events, update_event
@@ -254,8 +254,8 @@ def test_dashboard_quick_action_opens_add_task(ui):
     db, start = ui
     app = start()
     assert any('Getting started' in e.label for e in app.expander)
-    # Version 1.12: the quick actions moved into the menu bar's drop-downs
-    app.menu_button(key='menu_timetable').click('✅ Task Management › ➕ Add task').run()
+    # Version 1.12: the quick actions moved into the menu bar (version 1.13: Manage Timetable › Task › Add task)
+    open_timetable(app, '✅ Task', 'add')
     assert current_section(app) == '🗂️ Manage Timetable'
     assert next(r for r in app.radio if r.key == 'timetable_view').value == '✅ Task Management'
     assert next(r for r in app.radio if r.key == 'task_view').value.startswith('➕')

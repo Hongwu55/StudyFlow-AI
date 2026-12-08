@@ -54,7 +54,7 @@ def chat_texts(app: AppTest) -> list[str]:
 def test_every_page_renders_with_demo_data(ui_db):
     seed(path=ui_db)
     app = start()
-    assert len(app.menu_button) == 2 and len([b for b in app.button if b.key in MENU_KEYS.values()]) == 4
+    assert len(app.menu_button) == 1 and len([b for b in app.button if b.key in MENU_KEYS.values()]) == 4
     for page in ALL_PAGES:                               # all eleven pages
         open_page(app, page)
         assert not app.exception, (page, [e.value for e in app.exception])

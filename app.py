@@ -44,7 +44,9 @@ from src.task_service import (ACTIVITY_ICONS, CATEGORIES, DO_ASSIGNMENT, OTHER_T
                               find_duplicates, get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
-APP_VERSION = '1.12 (CP2 final)'
+PAGE_TITLE = 'MyAI Schedule'          # version 1.13: the browser tab title
+HOME_HEADING = 'AI-Powered Student Productivity and Schedule Management System'
+APP_VERSION = '1.13 (CP2 final)'
 # Version 1.10: planned academic tasks are coloured by what they are for (Do assignment / Study / revise / Other).
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Do assignment': '#2563EB', 'Study / revise': '#B45309',
                 'Other task': '#0F766E', 'Deadline': '#DC2626'}
@@ -292,7 +294,7 @@ def pct_text(value: float | None) -> str:
 # --------------------------------------------------------------------------- dashboard
 GETTING_STARTED = dedent('''
     Use the **menu bar at the top** of every page: everything about your timetable is under **🗂️ Manage Timetable**
-    (for example Manage Timetable › Task Management › Add task).
+    (for example Manage Timetable › Task › Add task).
 
     1. **Add your classes** in 📅 Fixed Schedule (they can repeat weekly). StudyFlow never plans study over them.
     2. **Add tasks** in ✅ Task Management — assignments, exams, projects or personal activities — with a deadline
@@ -313,6 +315,9 @@ def dashboard() -> None:
     now = local_now()
     tasks = list_tasks()
     metrics = calculate_metrics(tasks, now=now)
+    # Version 1.13: the system's full name as a heading at the top of Home
+    st.markdown(f"<h2 class='home-heading' style='text-align:center;color:#1E3A8A;font-size:1.65rem;margin:0 0 .4rem 0'>"
+                f"{HOME_HEADING}</h2>", unsafe_allow_html=True)
     st.title('🏠 Home')
     st.caption(f'{now:%A, %d %B %Y · %I:%M %p} · Time zone: {TIME_ZONE}')
     first_visit = not st.session_state.get('seen_getting_started')
@@ -441,7 +446,17 @@ def home_today_actions(tasks: list[dict], now: datetime) -> None:
                   args=('📆 Schedule Recommendations',), kwargs={'replan_request': True})
 
 
-HOME_EXAMPLES = ('Help me plan my day', 'What is due this week?', 'What should I prioritise first?')
+HOME_EXAMPLES = ('Help me plan my day', 'What is due this week?')     # version 1.13: two suggestions
+
+
+def chat_exchanges(messages: list[dict], limit: int = 4) -> list[list[dict]]:
+    """The last ``limit`` question-and-answer exchanges, newest first (each exchange in its own order)."""
+    groups: list[list[dict]] = []
+    for item in messages:
+        if item['role'] == 'user' or not groups:
+            groups.append([])
+        groups[-1].append(item)
+    return groups[::-1][:limit]
 
 
 def sidebar_chat(page: str) -> None:
@@ -451,32 +466,40 @@ def sidebar_chat(page: str) -> None:
     if page == '💬 AI Chatbot':
         st.caption('The full chat is open on this page.')
         return
+    # Version 1.13: the question box at the top, two suggestions under it, and the answers at the bottom (newest
+    # exchange first, so the latest answer is right under the suggestions).
     messages = st.session_state.setdefault('chat_messages', [])
-    with st.container(height=380, border=True, key='side_chat_history'):
-        if messages:
-            for item in messages[-8:]:
-                with st.chat_message(item['role']):
-                    st.markdown(item['content'])
-        else:
-            st.caption('Answers appear here. Ask about your deadlines, free time or plan, or change things by '
-                       'chatting, e.g. “I have an exam next Monday 9am” (changes are always confirmed first).')
-    pending = chat_pending_controls('side')
-    follow = st.session_state.get('chat_follow_ups') or []
-    picked = None
-    if not messages:
-        picked = chat_quick_buttons(HOME_EXAMPLES, 'side_quick', columns=1)
-    elif follow and (not pending or pending['action'] == 'save_blocks'):
-        st.caption('Ask next:')
-        picked = chat_quick_buttons(follow[:3], 'side_follow', columns=1)
-    question = picked
-    if bool(pending) and pending['action'] != 'save_blocks':
-        st.caption('Confirm or cancel the change above before asking something else.')
+    pending = st.session_state.get('chat_pending_action')
+    waiting = bool(pending) and pending['action'] != 'save_blocks'
+    typed = ''
+    sent = False
+    if waiting:
+        st.caption('Confirm or cancel the change below before asking something else.')
     else:
         with st.form('side_ask', clear_on_submit=True, border=False):
             typed = st.text_input('Question', key='side_question', label_visibility='collapsed', max_chars=1000,
                                   placeholder='e.g. Help me plan my day')
-            if st.form_submit_button('Ask', width='stretch', type='primary'):
-                question = question or (typed or '').strip()
+            sent = st.form_submit_button('Ask', width='stretch', type='primary')
+    follow = st.session_state.get('chat_follow_ups') or []
+    picked = None
+    if not messages:
+        st.caption('Try:')
+        picked = chat_quick_buttons(HOME_EXAMPLES, 'side_quick', columns=1)
+    elif follow and not waiting:
+        st.caption('Ask next:')
+        picked = chat_quick_buttons(follow[:2], 'side_follow', columns=1)
+    chat_pending_controls('side')
+    # No auto-scroll: the newest exchange is at the top of this box, so it should stay scrolled to the top
+    with st.container(height=380, border=True, key='side_chat_history', autoscroll=False):
+        if messages:
+            for exchange in chat_exchanges(messages):
+                for item in exchange:
+                    with st.chat_message(item['role']):
+                        st.markdown(item['content'])
+        else:
+            st.caption('Answers appear here. Ask about your deadlines, free time or plan, or change things by '
+                       'chatting, e.g. “I have an exam next Monday 9am” (changes are always confirmed first).')
+    question = picked or ((typed or '').strip() if sent else '')
     if question:
         with st.spinner('Thinking…'):
             ask_chat(question[:1000])
@@ -1927,16 +1950,62 @@ def section_page(section: str) -> None:
 
 
 def menu_options(section: str) -> dict[str, tuple[str, dict]]:
-    """Version 1.12: the drop-down of a menu-bar section: label → (page, widget state to set)."""
-    if section == TIMETABLE:
-        return {'📋 Overview': (TIMETABLE, {}),
-                '✅ Task Management › ➕ Add task': ('✅ Task Management', {'task_view': TASK_VIEWS[0]}),
-                '✅ Task Management › 📋 View and manage tasks': ('✅ Task Management', {'task_view': TASK_VIEWS[1]}),
-                '📅 Fixed Schedule › 📅 Add class or fixed event': ('📅 Fixed Schedule', {'event_view': EVENT_VIEWS[0]}),
-                '📅 Fixed Schedule › 📆 View and manage': ('📅 Fixed Schedule', {'event_view': EVENT_VIEWS[1]}),
-                '📆 Schedule Recommendations › 📆 Plan study': ('📆 Schedule Recommendations', {}),
-                '🗓️ Weekly Calendar › 🗓️ My week': ('🗓️ Weekly Calendar', {})}
+    """Version 1.12: the drop-down of the Technical section: label → (page, widget state to set)."""
     return {'📋 Overview': (TECHNICAL, {}), **{p: (p, {}) for p in SECTION_PAGES[TECHNICAL]}}
+
+
+# Version 1.13: the Manage Timetable drop-down has four items; Task and Fixed schedule open their own choices on the
+# right. Item → (key, page, {choice: (key, widget state)}).
+TIMETABLE_MENU = {
+    '✅ Task': ('task', '✅ Task Management',
+               {'➕ Add task': ('add', {'task_view': TASK_VIEWS[0]}),
+                '📋 View and manage tasks': ('view', {'task_view': TASK_VIEWS[1]})}),
+    '📅 Fixed schedule': ('fixed', '📅 Fixed Schedule',
+                         {'➕ Add class or fixed event': ('add', {'event_view': EVENT_VIEWS[0]}),
+                          '📆 View and manage': ('view', {'event_view': EVENT_VIEWS[1]})}),
+    '📆 Schedule Recommendation': ('plan', '📆 Schedule Recommendations', {}),
+    '🗓️ Calendar': ('calendar', '🗓️ Weekly Calendar', {}),
+}
+
+
+def timetable_open(page: str, state: dict) -> None:
+    """Open a Manage Timetable page (and view), then close the drop-down."""
+    go_to(page, **state)
+    st.session_state['menu_timetable'] = False
+    st.session_state.pop('menu_timetable_item', None)
+
+
+def timetable_item(label: str) -> None:
+    st.session_state['menu_timetable_item'] = label
+
+
+def timetable_toggled() -> None:
+    if not st.session_state.get('menu_timetable'):        # closed: start from the four items next time
+        st.session_state.pop('menu_timetable_item', None)
+
+
+def timetable_menu(active: bool) -> None:
+    """The Manage Timetable drop-down: Task, Fixed schedule, Schedule Recommendation and Calendar on the left; a
+    click on Task or Fixed schedule shows its choices (add, or view and manage) on the right."""
+    chosen = st.session_state.get('menu_timetable_item')
+    with st.popover(TIMETABLE, key='menu_timetable', on_change=timetable_toggled,
+                    type='primary' if active else 'secondary'):
+        # A fixed width, so the drop-down does not shrink (and cut labels short) when the right side fills in
+        left, right = st.container(width=500, key='menu_timetable_body').columns(2, gap='small')
+        for label, (slug, page, choices) in TIMETABLE_MENU.items():
+            if choices:
+                left.button(f'{label} ›', key=f'menu_tt_{slug}', width='stretch',
+                            type='primary' if chosen == label else 'secondary',
+                            on_click=timetable_item, args=(label,))
+            else:
+                left.button(label, key=f'menu_tt_{slug}', width='stretch', on_click=timetable_open, args=(page, {}))
+        if chosen in TIMETABLE_MENU:
+            slug, page, choices = TIMETABLE_MENU[chosen]
+            for label, (sub, state) in choices.items():
+                right.button(label, key=f'menu_tt_{slug}_{sub}', width='stretch',
+                             on_click=timetable_open, args=(page, state))
+        else:
+            right.caption('Choose ✅ Task or 📅 Fixed schedule to see what you can do there.')
 
 
 MENU_KEYS = {HOME: 'menu_home', TIMETABLE: 'menu_timetable', '💬 AI Chatbot': 'menu_chatbot',
@@ -1963,7 +2032,9 @@ def menu_bar(section: str) -> None:
     with st.container(horizontal=True, vertical_alignment='center', key='menu_bar', gap='small'):
         for name in SECTIONS:
             kind = 'primary' if name == section else 'secondary'
-            if name in SECTION_PAGES:
+            if name == TIMETABLE:
+                timetable_menu(name == section)
+            elif name in SECTION_PAGES:
                 st.menu_button(name, list(menu_options(name)), key=MENU_KEYS[name], type=kind,
                                on_click=menu_pick, args=(name,))
             else:
@@ -2130,7 +2201,7 @@ def save_browser_copy(settings: dict, key: str) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title=APP_NAME, page_icon='🎓', layout='wide')
+    st.set_page_config(page_title=PAGE_TITLE, page_icon='🎓', layout='wide')
     st.markdown('''<style>
         .block-container {padding-top: 3.2rem; max-width: 1280px;}
         div[data-testid="stMetric"] {border: 1px solid #E5EAF3; padding: .7rem; border-radius: .75rem;}

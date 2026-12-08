@@ -2,7 +2,9 @@
 
 Version 1.4 groups pages into menu sections, and a switch at the top of a grouped section selects one of its
 pages. Version 1.12 moved the menu from the sidebar to a bar at the top of every page: single pages are buttons and
-the two grouped sections are drop-downs (st.menu_button) that start with "📋 Overview".
+Technical is a drop-down (st.menu_button) that starts with "📋 Overview". Version 1.13 made Manage Timetable a pop-over
+with four items (Task, Fixed schedule, Schedule Recommendation, Calendar); Task and Fixed schedule show their own
+choices next to them.
 """
 from __future__ import annotations
 
@@ -25,9 +27,37 @@ def section_of(page: str) -> str:
     return next((s for s, pages in SECTION_PAGES.items() if page in pages), page)
 
 
+TIMETABLE_ITEMS = {'✅ Task': 'task', '📅 Fixed schedule': 'fixed', '📆 Schedule Recommendation': 'plan',
+                   '🗓️ Calendar': 'calendar'}
+
+
+def menu_popover(app):
+    """The Manage Timetable pop-over block of the menu bar."""
+    def walk(node):
+        for child in getattr(node, 'children', {}).values():
+            if getattr(child, 'type', None) == 'popover':
+                yield child
+            yield from walk(child)
+    return next(walk(app._tree))
+
+
+def open_timetable(app, item: str, choice: str | None = None):
+    """Use the Manage Timetable menu: click an item (e.g. '✅ Task'), then one of its choices ('add' or 'view')."""
+    slug = TIMETABLE_ITEMS[item]
+    app.button(key=f'menu_tt_{slug}').click().run()
+    if choice:
+        app.button(key=f'menu_tt_{slug}_{choice}').click().run()
+    return app
+
+
 def open_section(app, section: str):
-    """Open a menu-bar section: its button, or the Overview entry of its drop-down."""
-    if section in SECTION_PAGES:
+    """Open a menu-bar section: its button, or the Overview entry of its drop-down. The Manage Timetable menu has
+    no Overview entry (version 1.13), so its overview is opened through the session state the menu itself sets."""
+    if section == TIMETABLE:
+        app.session_state['nav'] = TIMETABLE
+        app.session_state[VIEW_KEYS[TIMETABLE]] = '📋 Overview'
+        app.run()
+    elif section in SECTION_PAGES:
         app.menu_button(key=MENU_KEYS[section]).click('📋 Overview').run()
     else:
         app.button(key=MENU_KEYS[section]).click().run()

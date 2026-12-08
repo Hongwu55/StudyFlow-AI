@@ -1,6 +1,6 @@
 # StudyFlow AI — AI-Powered Student Productivity and Schedule Management System
 
-Capstone Project 2 — final prototype (version 1.12; see `docs/CHANGELOG.md`).
+Capstone Project 2 — final prototype (version 1.13; see `docs/CHANGELOG.md`).
 A single-user, local web application (Streamlit + SQLite) that helps university students
 manage academic tasks and study time with four intelligent features. For the user evaluation it can also run as a
 public test website where every visitor gets private, temporary data ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
@@ -78,7 +78,7 @@ Changes are never applied directly: the chatbot shows a proposal and the student
 ## 3. Tests and evidence
 
 ```powershell
-python -m pytest -q                       # 563 automated tests (unit, integration, UI via Streamlit AppTest)
+python -m pytest -q                       # 569 automated tests (unit, integration, UI via Streamlit AppTest)
 python -m evaluation.run_all              # regenerates all Chapter 4 evidence in docs/evidence/ (about 3–4 min)
 python -m evaluation.ai_scenarios         # AI feature evaluation only
 python -m evaluation.verification         # functional / integration / non-functional test tables only

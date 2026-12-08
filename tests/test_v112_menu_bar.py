@@ -1,8 +1,7 @@
 """Version 1.12: menu bar at the top, assistant in the left panel.
 
-- The page menu is a bar at the top of every page. Manage Timetable and Technical are drop-downs, e.g.
-  "✅ Task Management › ➕ Add task"; the old Home quick actions (Add task, Plan study, Add class, My week) are entries
-  in the Manage Timetable drop-down.
+- The page menu is a bar at the top of every page. Manage Timetable and Technical are drop-downs; the old Home quick
+  actions (Add task, Plan study, Add class, My week) are in the Manage Timetable drop-down (reworked in version 1.13).
 - The left panel holds only the assistant (on every page except the full 💬 AI Chatbot page).
 - Home reminders sit under Progress.
 - The test tasks and the feedback questionnaire link are gone; "Load sample demo records" is in 🛠️ Technical.
@@ -14,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from evaluation.ui_pages import MENU_KEYS, SECTIONS, current_section, open_section
+from evaluation.ui_pages import MENU_KEYS, SECTIONS, current_section, menu_popover, open_section
 from src.event_service import list_events
 from src.storage import init_db, local_now
 from src.task_service import create_task, list_tasks
@@ -53,47 +52,13 @@ def test_menu_bar_has_every_section_in_the_main_area(ui):
     _, start = ui
     app = start()
     labels = {w.key: w.label for w in app.main.get('button') + app.main.get('menu_button')}
+    labels[MENU_KEYS['🗂️ Manage Timetable']] = menu_popover(app).proto.popover.label     # a pop-over (v1.13)
     assert [labels[MENU_KEYS[s]] for s in SECTIONS] == list(SECTIONS)
     assert not app.sidebar.radio                         # no menu in the left panel any more
-    assert {m.key for m in app.menu_button} == {'menu_timetable', 'menu_technical'}
+    assert {m.key for m in app.menu_button} == {'menu_technical'}
 
 
-def test_timetable_drop_down_lists_pages_and_their_views(ui):
-    _, start = ui
-    options = list(start().menu_button(key='menu_timetable').options)
-    assert options == ['📋 Overview',
-                       '✅ Task Management › ➕ Add task',
-                       '✅ Task Management › 📋 View and manage tasks',
-                       '📅 Fixed Schedule › 📅 Add class or fixed event',
-                       '📅 Fixed Schedule › 📆 View and manage',
-                       '📆 Schedule Recommendations › 📆 Plan study',
-                       '🗓️ Weekly Calendar › 🗓️ My week']
-
-
-@pytest.mark.parametrize('choice,page,title,view', [
-    ('✅ Task Management › ➕ Add task', '✅ Task Management', '✅ Task management', ('task_view', 0)),
-    ('✅ Task Management › 📋 View and manage tasks', '✅ Task Management', '✅ Task management', ('task_view', 1)),
-    ('📅 Fixed Schedule › 📅 Add class or fixed event', '📅 Fixed Schedule', None, ('event_view', 0)),
-    ('📅 Fixed Schedule › 📆 View and manage', '📅 Fixed Schedule', None, ('event_view', 1)),
-    ('📆 Schedule Recommendations › 📆 Plan study', '📆 Schedule Recommendations', None, None),
-    ('🗓️ Weekly Calendar › 🗓️ My week', '🗓️ Weekly Calendar', '🗓️ Weekly calendar', None),
-])
-def test_each_drop_down_entry_opens_its_page_and_view(ui, choice, page, title, view):
-    import app as studyflow
-    _, start = ui
-    app = start()
-    app.menu_button(key='menu_timetable').click(choice).run()
-    assert not app.exception
-    assert current_section(app) == '🗂️ Manage Timetable'
-    assert radio(app, 'timetable_view').value == page
-    if title:
-        assert app.title[0].value == title
-    if view:
-        key, index = view
-        labels = studyflow.TASK_VIEWS if key == 'task_view' else studyflow.EVENT_VIEWS
-        assert app.session_state[key] == labels[index]
-    assert next(m for m in app.menu_button if m.key == 'menu_timetable').proto.type == 'primary'
-    assert any(f"Home › 🗂️ Manage Timetable › {page}" == c.value for c in app.caption)
+# Version 1.13 changed the Manage Timetable drop-down; its tests are in tests/test_v113_timetable_menu.py.
 
 
 def test_technical_drop_down_and_plain_sections(ui):
