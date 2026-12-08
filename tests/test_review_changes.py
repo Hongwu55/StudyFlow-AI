@@ -260,13 +260,14 @@ def test_dashboard_quick_action_opens_add_task(ui):
     assert next(r for r in app.radio if r.key == 'task_view').value.startswith('➕')
 
 
-def test_dashboard_question_is_sent_to_the_chatbot(ui):
+def test_dashboard_question_is_answered_on_home(ui):
+    # Version 1.11: the answer appears in the assistant panel on Home (it used to open the chatbot page)
     db, start = ui
     real_add(db, 'Essay', 2)
     app = start()
     next(t for t in app.text_input if t.key == 'dash_question').input('What should I prioritise first?')
     next(b for b in app.button if b.label == 'Ask').click().run()
-    assert not app.exception and app.sidebar.radio[0].value == '💬 AI Chatbot'
+    assert not app.exception and app.sidebar.radio[0].value == '🏠 Home'
     assert any('Essay' in m.value for msg in app.chat_message for m in msg.markdown)
 
 

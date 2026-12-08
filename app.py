@@ -44,7 +44,7 @@ from src.task_service import (ACTIVITY_ICONS, CATEGORIES, DO_ASSIGNMENT, OTHER_T
                               find_duplicates, get_task, list_tasks, set_task_status, update_task)
 
 APP_NAME = 'StudyFlow AI'
-APP_VERSION = '1.10 (CP2 final)'
+APP_VERSION = '1.11 (CP2 final)'
 # Version 1.10: planned academic tasks are coloured by what they are for (Do assignment / Study / revise / Other).
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Do assignment': '#2563EB', 'Study / revise': '#B45309',
                 'Other task': '#0F766E', 'Deadline': '#DC2626'}
@@ -299,18 +299,12 @@ GETTING_STARTED = dedent('''
     3. **See what to do first** on this Home page (the 🛠️ Technical section explains each rank).
     4. **Plan your study time** in 📆 Schedule Recommendations (📝 do assignment, 📖 study / revise), then keep or
        edit the suggestions, and check them in 🗓️ Weekly Calendar.
-    5. **Ask the assistant** in 💬 AI Chatbot, e.g. “Help me plan my day” or “I have an exam next week”.
+    5. **Ask the assistant** on this Home page or in 💬 AI Chatbot, e.g. “Help me plan my day” or “I have an
+       exam next week”.
     6. **Tick off your work:** mark planned academic tasks ✓ Done and tasks completed, so StudyFlow knows what is
        left.
 
     Reminders appear in 🔔 Reminder Centre while the app is open. Your study hours and days are in ⚙️ Preferences.''')
-
-
-def ask_from_dashboard() -> None:
-    question = (st.session_state.get('dash_question') or '').strip()
-    if question:
-        st.session_state['chat_queued_question'] = question[:1000]
-        st.session_state['nav'] = '💬 AI Chatbot'
 
 
 def dashboard() -> None:
@@ -333,125 +327,192 @@ def dashboard() -> None:
               args=('📅 Fixed Schedule',), kwargs={'event_view': EVENT_VIEWS[0]})
     q4.button('🗓️ My week', width='stretch', on_click=go_to, args=('🗓️ Weekly Calendar',))
 
-    left, right = st.columns([3, 2])
-    with left:
-        head, toggle = st.columns([3, 2], vertical_alignment='bottom')
-        head.subheader("📌 Today's schedule")
-        view = toggle.segmented_control('Show today as', ['📊 Chart', '📋 List'], default='📊 Chart',
-                                        key='today_view', label_visibility='collapsed')
-        if view == '📋 List':
-            today_items = day_agenda(calendar_items(start=now.date(), days=1, now=now), now.date())
-            if today_items:
-                show_table(agenda_rows(today_items))
-            else:
-                st.caption('Nothing scheduled today.')
-        else:   # version 1.9: today as a timeline chart (the default)
-            show_day_chart(now.date(), now, key='home_day_chart')
-        today_blocks = [b for b in list_study_blocks() if datetime.fromisoformat(b['start_at']).date() == now.date()
-                        and b['status'] != 'Completed']
-        started = [b for b in today_blocks if datetime.fromisoformat(b['start_at']) <= now]
-        if started:   # version 1.4: tick off sessions without leaving the dashboard
-            st.caption('Finished a planned academic task? Mark it done so its time counts as done.')
-            for blk in started[-4:]:
-                text_col, button_col = st.columns([3, 1], vertical_alignment='center')
-                state = '✅ ' if blk.get('completed_at') else ''
-                text_col.write(f"{state}{block_type(blk)}: {blk['task_title']} · "
-                               f"{datetime.fromisoformat(blk['start_at']):%I:%M %p}–"
-                               f"{datetime.fromisoformat(blk['end_at']):%I:%M %p}")
-                session_done_button(blk, 'dash', button_col)
-        if not today_blocks and any(t['status'] != 'Completed' for t in tasks):
-            # Version 1.4: suggest today's academic tasks right here, one click to save them.
-            try:
-                suggested = [b for b in schedule_preview(now=now)['blocks']
-                             if datetime.fromisoformat(b['start_at']).date() == now.date()]
-            except DATA_ERRORS:
-                suggested = []
-            if suggested:
-                with st.container(border=True):
-                    st.markdown("**💡 Suggested academic tasks for today** (not saved yet)")
-                    show_table([{'Type': block_type(b), 'Task': b['task_title'],
-                                 'Time': f"{datetime.fromisoformat(b['start_at']):%I:%M %p}"
-                                 f" – {datetime.fromisoformat(b['end_at']):%I:%M %p}",
-                                 'Priority': b['priority_level']} for b in suggested])
-                    if st.button("💾 Save today's suggestions", type='primary', key='dash_save_today'):
-                        try:
-                            count = save_study_blocks([{k: b[k] for k in ('task_id', 'start_at', 'end_at')}
-                                                       for b in suggested], now=local_now(),
-                                                      proposed_count=len(suggested), edited_count=0)
-                        except DATA_ERRORS as exc:
-                            st.error(f'Could not save: {exc}')
-                        else:
-                            flash_success(f'Saved {count} academic task(s) for today. You will get a reminder '
-                                          'before each one.')
-            else:
-                st.caption('No spare time is left today. Use “Plan study” to plan the coming days.')
-        missed = missed_sessions(now)
-        if missed:
-            st.warning(f'{len(missed)} planned academic task(s) in the last two weeks have passed without being marked '
-                       'done. If you did them, mark them done in Schedule Recommendations; otherwise re-plan '
-                       'the missed time.')
-            st.button('🔁 Re-plan missed work', key='dash_replan', on_click=go_to,
-                      args=('📆 Schedule Recommendations',), kwargs={'replan_request': True})
-        st.subheader('✅ My tasks — what to work on first')
-        active_ranked = [t for t in rank_tasks(tasks, now=now) if t['status'] != 'Completed']
-        if not active_ranked:
-            st.info('Add an academic task to receive a recommended priority.')
-        else:
-            top = active_ranked[0]
-            st.info(f"**Recommended first: {top['title']}** · {top['priority_level']} priority "
-                    f"({top['priority_score']:.1f}/100). {top['priority_reason']}")
-            rows = [{k: r[k] for k in ('ID', 'Status', 'Task', 'Deadline (MYT)', 'Priority', 'Duration (min)',
-                                       'Progress')} for r in task_rows(active_ranked[:6], now)]
-            complete_selected(unfinished_ids(rows, selectable_table(rows, 'dash_tasks')), 'dash_tasks')
-            st.caption(STATUS_LEGEND + ' · Tick a row, then press the button to mark it completed. Full list in '
-                       'Task Management; scoring explained in Priority Recommendations.')
-    with right:
-        st.subheader('💬 Ask the assistant')
-        with st.form('dash_ask', clear_on_submit=False, border=True):
-            st.text_input('Question', key='dash_question', label_visibility='collapsed',
-                          placeholder='e.g. Help me plan my day')
-            st.form_submit_button('Ask', on_click=ask_from_dashboard, width='stretch')
-        st.subheader('📈 Progress')
-        if metrics['total']:
-            st.progress(metrics['completed'] / metrics['total'],
-                        text=f"{metrics['completed']} of {metrics['total']} task(s) completed")
-        a, b, c = st.columns(3)
-        a.metric('Open', metrics['active'])
-        b.metric('Due in 7 days', metrics['due_next_7_days'])
-        c.metric('Overdue', metrics['overdue'])
-        if metrics['overdue']:
-            st.warning(f"🔴 {metrics['overdue']} overdue task(s) need attention.")
-        # Version 1.9: name the tasks behind the counts, soonest first
-        soon = due_soon(tasks, now=now)
-        if soon['overdue'] or soon['next_days']:
-            with st.container(border=True, key='due_soon_list'):
-                st.markdown('**⏰ Coming up**')
-                lines = [f"🔴 **{t['title']}** — {when_due(t, now)} (overdue)" for t in soon['overdue'][:3]]
-                lines += [f"{deadline_label(t, now).split()[0]} **{t['title']}** — {when_due(t, now)}"
-                          for t in soon['next_days'][:7]]
-                st.markdown('\n'.join('- ' + line for line in lines))
-                hidden = max(0, len(soon['overdue']) - 3) + max(0, len(soon['next_days']) - 7)
-                if hidden:
-                    st.caption(f'… and {hidden} more in Task Management.')
-        else:
-            st.caption('Nothing is due in the next 7 days.')
-        st.subheader('🔔 Reminders')
-        config = get_reminder_settings()
-        reminders_due = due_reminders(now=now)
-        if not config['enabled']:
-            st.info('Reminders are disabled in Study Preferences.')
-        elif is_quiet_hour(now, config):
-            st.info('Quiet hours are active; due reminders are held until they end.')
-        elif reminders_due:
-            st.warning(f'{len(reminders_due)} reminder(s) due now — open the Reminder Centre.')
-            show_table([{'Task': r['task_title'], 'Kind': reminder_kind(r['kind']),
-                         'Target (MYT)': fmt_dt(r['target_at'])} for r in reminders_due[:5]])
-        else:
-            st.success('No reminders are currently due.')
+    # Version 1.11: a main area (today's schedule with progress beside it) and a right panel with the assistant and
+    # the reminders; "My tasks" uses the full page width underneath.
+    main, panel = st.columns([2.4, 1], gap='medium')
+    with main:
+        sched, prog = st.columns([1.9, 1], gap='medium')
+        with sched:
+            head, toggle = st.columns([3, 2], vertical_alignment='bottom')
+            head.subheader("📌 Today's schedule")
+            view = toggle.segmented_control('Show today as', ['📊 Chart', '📋 List'], default='📊 Chart',
+                                            key='today_view', label_visibility='collapsed')
+            if view == '📋 List':
+                today_items = day_agenda(calendar_items(start=now.date(), days=1, now=now), now.date())
+                if today_items:
+                    show_table(agenda_rows(today_items))
+                else:
+                    st.caption('Nothing scheduled today.')
+            else:   # version 1.9: today as a timeline chart (the default)
+                show_day_chart(now.date(), now, key='home_day_chart', title="Today's schedule")
+        with prog:
+            home_progress(tasks, metrics, now)
+        home_today_actions(tasks, now)
+    with panel:
+        home_chat_panel()
+        home_reminders(now)
+    st.subheader('✅ My tasks — what to work on first')
+    active_ranked = [t for t in rank_tasks(tasks, now=now) if t['status'] != 'Completed']
+    if not active_ranked:
+        st.info('Add an academic task to receive a recommended priority.')
+    else:
+        top = active_ranked[0]
+        st.info(f"**Recommended first: {top['title']}** · {top['priority_level']} priority "
+                f"({top['priority_score']:.1f}/100). {top['priority_reason']}")
+        rows = [{k: r[k] for k in ('ID', 'Status', 'Task', 'Category', 'Deadline (MYT)', 'Priority', 'Score / 100',
+                                   'Duration (min)', 'Progress')} for r in task_rows(active_ranked[:8], now)]
+        complete_selected(unfinished_ids(rows, selectable_table(rows, 'dash_tasks')), 'dash_tasks')
+        st.caption(STATUS_LEGEND + ' · Tick a row, then press the button to mark it completed. Full list in '
+                   'Task Management; scoring explained in Priority Recommendations.')
     st.divider()
     upcoming = [b for b in list_study_blocks() if datetime.fromisoformat(b['end_at']) >= now]
     st.caption(f'{len(upcoming)} upcoming academic task(s) planned. Reminders appear while the app is open '
                'or refreshed; operating-system push notifications are outside the prototype scope.')
+
+
+def home_progress(tasks: list[dict], metrics: dict, now: datetime) -> None:
+    """Version 1.11: progress, the due counts and the tasks behind them, beside today's schedule."""
+    st.subheader('📈 Progress')
+    if metrics['total']:
+        st.progress(metrics['completed'] / metrics['total'],
+                    text=f"{metrics['completed']} of {metrics['total']} task(s) completed")
+    # Small count tiles whose labels wrap (st.metric cuts long labels short in this narrow column)
+    tiles = [('Open', metrics['active'], '#1E293B'), ('Due in 7 days', metrics['due_next_7_days'], '#1E293B'),
+             ('Overdue', metrics['overdue'], '#DC2626' if metrics['overdue'] else '#1E293B')]
+    for col, (label, value, ink) in zip(st.columns(3, gap='small'), tiles):
+        col.markdown(f"<div class='home-count' style='text-align:center;border:1px solid #E2E8F0;"
+                     f"border-radius:8px;padding:6px 2px'><div style='font-size:1.6rem;font-weight:700;"
+                     f"color:{ink};line-height:1.2'>{value}</div><div style='font-size:0.78rem;color:#475569;"
+                     f"line-height:1.15'>{label}</div></div>", unsafe_allow_html=True)
+    if metrics['overdue']:
+        st.warning(f"🔴 {metrics['overdue']} overdue task(s) need attention.")
+    # Version 1.9: name the tasks behind the counts, soonest first
+    soon = due_soon(tasks, now=now)
+    if soon['overdue'] or soon['next_days']:
+        with st.container(border=True, key='due_soon_list'):
+            st.markdown('**⏰ Coming up**')
+            lines = [f"🔴 **{t['title']}** — {when_due(t, now)} (overdue)" for t in soon['overdue'][:3]]
+            lines += [f"{deadline_label(t, now).split()[0]} **{t['title']}** — {when_due(t, now)}"
+                      for t in soon['next_days'][:7]]
+            st.markdown('\n'.join('- ' + line for line in lines))
+            hidden = max(0, len(soon['overdue']) - 3) + max(0, len(soon['next_days']) - 7)
+            if hidden:
+                st.caption(f'… and {hidden} more in Task Management.')
+    else:
+        st.caption('Nothing is due in the next 7 days.')
+
+
+def home_today_actions(tasks: list[dict], now: datetime) -> None:
+    """Tick off today's academic tasks, today's suggestions and missed work (versions 1.4–1.10)."""
+    today_blocks = [b for b in list_study_blocks() if datetime.fromisoformat(b['start_at']).date() == now.date()
+                    and b['status'] != 'Completed']
+    started = [b for b in today_blocks if datetime.fromisoformat(b['start_at']) <= now]
+    if started:   # version 1.4: tick off sessions without leaving the dashboard
+        st.caption('Finished a planned academic task? Mark it done so its time counts as done.')
+        for blk in started[-4:]:
+            text_col, button_col = st.columns([3, 1], vertical_alignment='center')
+            state = '✅ ' if blk.get('completed_at') else ''
+            text_col.write(f"{state}{block_type(blk)}: {blk['task_title']} · "
+                           f"{datetime.fromisoformat(blk['start_at']):%I:%M %p}–"
+                           f"{datetime.fromisoformat(blk['end_at']):%I:%M %p}")
+            session_done_button(blk, 'dash', button_col)
+    if not today_blocks and any(t['status'] != 'Completed' for t in tasks):
+        # Version 1.4: suggest today's academic tasks right here, one click to save them.
+        try:
+            suggested = [b for b in schedule_preview(now=now)['blocks']
+                         if datetime.fromisoformat(b['start_at']).date() == now.date()]
+        except DATA_ERRORS:
+            suggested = []
+        if suggested:
+            with st.container(border=True):
+                st.markdown("**💡 Suggested academic tasks for today** (not saved yet)")
+                show_table([{'Type': block_type(b), 'Task': b['task_title'],
+                             'Time': f"{datetime.fromisoformat(b['start_at']):%I:%M %p}"
+                             f" – {datetime.fromisoformat(b['end_at']):%I:%M %p}",
+                             'Priority': b['priority_level']} for b in suggested])
+                if st.button("💾 Save today's suggestions", type='primary', key='dash_save_today'):
+                    try:
+                        count = save_study_blocks([{k: b[k] for k in ('task_id', 'start_at', 'end_at')}
+                                                   for b in suggested], now=local_now(),
+                                                  proposed_count=len(suggested), edited_count=0)
+                    except DATA_ERRORS as exc:
+                        st.error(f'Could not save: {exc}')
+                    else:
+                        flash_success(f'Saved {count} academic task(s) for today. You will get a reminder '
+                                      'before each one.')
+        else:
+            st.caption('No spare time is left today. Use “Plan study” to plan the coming days.')
+    missed = missed_sessions(now)
+    if missed:
+        st.warning(f'{len(missed)} planned academic task(s) in the last two weeks have passed without being marked '
+                   'done. If you did them, mark them done in Schedule Recommendations; otherwise re-plan '
+                   'the missed time.')
+        st.button('🔁 Re-plan missed work', key='dash_replan', on_click=go_to,
+                  args=('📆 Schedule Recommendations',), kwargs={'replan_request': True})
+
+
+HOME_EXAMPLES = ('Help me plan my day', 'What is due this week?', 'What should I prioritise first?')
+
+
+def home_chat_panel() -> None:
+    """Version 1.11: the assistant on Home. Answers appear in this panel (no page switch); the conversation is the
+    same one as on 💬 AI Chatbot, so it can be continued there."""
+    st.subheader('💬 Ask the assistant')
+    messages = st.session_state.setdefault('chat_messages', [])
+    with st.container(height=340, border=True, key='home_chat_history'):
+        if messages:
+            for item in messages[-8:]:
+                with st.chat_message(item['role']):
+                    st.markdown(item['content'])
+        else:
+            st.caption('Answers appear here. Ask about your deadlines, free time or plan, or change things by '
+                       'chatting, e.g. “I have an exam next Monday 9am” (changes are always confirmed first).')
+    pending = chat_pending_controls('home')
+    follow = st.session_state.get('chat_follow_ups') or []
+    picked = None
+    if not messages:
+        picked = chat_quick_buttons(HOME_EXAMPLES, 'home_quick', columns=1)
+    elif follow and (not pending or pending['action'] == 'save_blocks'):
+        st.caption('Ask next:')
+        picked = chat_quick_buttons(follow[:3], 'home_follow', columns=1)
+    question = picked
+    if bool(pending) and pending['action'] != 'save_blocks':
+        st.caption('Confirm or cancel the change above before asking something else.')
+    else:
+        with st.form('dash_ask', clear_on_submit=True, border=False):
+            typed = st.text_input('Question', key='dash_question', label_visibility='collapsed', max_chars=1000,
+                                  placeholder='e.g. Help me plan my day')
+            if st.form_submit_button('Ask', width='stretch', type='primary'):
+                question = question or (typed or '').strip()
+    if question:
+        with st.spinner('Thinking…'):
+            ask_chat(question[:1000])
+        st.rerun()
+    left, right = st.columns(2)
+    left.button('Open full chat →', key='home_open_chat', width='stretch', on_click=go_to, args=('💬 AI Chatbot',))
+    if messages and right.button('Clear', key='home_chat_clear', width='stretch'):
+        clear_chat()
+        st.rerun()
+
+
+def home_reminders(now: datetime) -> None:
+    """Version 1.11: due reminders on Home, each with Acknowledge, Snooze and Dismiss."""
+    st.subheader('🔔 Reminders')
+    config = get_reminder_settings()
+    reminders_due = due_reminders(now=now)
+    if not config['enabled']:
+        st.info('Reminders are disabled in Study Preferences.')
+    elif is_quiet_hour(now, config):
+        st.info('Quiet hours are active; due reminders are held until they end.')
+    elif reminders_due:
+        st.caption(f'{len(reminders_due)} reminder(s) due now.')
+        for item in reminders_due[:3]:
+            reminder_card(item, 'home', compact=True)
+        if len(reminders_due) > 3:
+            st.button(f'See all {len(reminders_due)} in the Reminder Centre →', key='home_all_reminders',
+                      on_click=go_to, args=('🔔 Reminder Centre',))
+    else:
+        st.success('No reminders are currently due.')
 
 
 # ---------------------------------------------------------------------- task management
@@ -875,16 +936,24 @@ LANE_TEXT = {'Class / event': '#1E293B', DO_ASSIGNMENT: '#FFFFFF', STUDY_REVISE:
              SPARE_TIME: '#14532D'}
 
 
-def _fit_label(title: str, hours: float) -> str:
-    """Shorten a bar label to what fits in a bar of that many hours (about 5 characters an hour)."""
-    room = int(hours * 5)
+def _fit_label(title: str, hours: float, per_hour: int = 5) -> str:
+    """Shorten a bar label to what fits in a bar of that many hours (about 5 characters an hour; about 10 in the
+    larger pop-up chart)."""
+    room = int(hours * per_hour)
     if room < 4:
         return ''
     return title if len(title) <= room else title[:room - 1].rstrip() + '…'
 
 
-def day_chart(timeline: dict, day: date, now: datetime) -> alt.LayerChart:
-    """Classes, academic tasks (by activity), spare time and deadlines of one day on a single time axis."""
+PICKS = ('pick_area', 'pick_bar', 'pick_due')     # version 1.11: a click anywhere on the day chart enlarges it
+
+
+def day_chart(timeline: dict, day: date, now: datetime, *, pickable: bool = False,
+              title: str | None = None) -> alt.LayerChart:
+    """Classes, academic tasks (by activity), spare time and deadlines of one day on a single time axis.
+
+    ``pickable`` adds click selections (empty area, bars and labels, deadlines) so a click can open the larger view;
+    ``title`` makes the larger, labelled version shown in that pop-up."""
     rows = []
     for r in timeline['rows']:
         s, e = r['start'], r['end']
@@ -901,7 +970,9 @@ def day_chart(timeline: dict, day: date, now: datetime) -> alt.LayerChart:
     hi = min(24, max([ceil(study_end.hour + study_end.minute / 60)]     # room after a deadline for its ◆
                      + [ceil(v + (0.4 if lane == 'Deadline' else 0)) for v, lane in zip(frame['End'], frame['Lane'])]))
     hi = max(hi, lo + 1)
-    frame['Label'] = [_fit_label(t, e - s) for t, s, e in zip(frame['Name'], frame['Start'], frame['End'])]
+    big = title is not None
+    frame['Label'] = [_fit_label(t, e - s, 10 if big else 5)
+                      for t, s, e in zip(frame['Name'], frame['Start'], frame['End'])]
     frame['Mid'] = (frame['Start'] + frame['End']) / 2
     present = set(frame['Lane'])     # 'Other task' only when the day has one
     lanes = [lane for lane in LANE_COLOURS if lane != OTHER_TASK or lane in present]
@@ -919,12 +990,23 @@ def day_chart(timeline: dict, day: date, now: datetime) -> alt.LayerChart:
     bars = base.transform_filter(alt.datum.Lane != 'Deadline').mark_bar(
         cornerRadius=4, height={'band': 0.7}, stroke='white', strokeWidth=2).encode(x=x, x2='End:Q')
     texts = [alt.Chart(frame).transform_filter((alt.datum.Lane == lane) & (alt.datum.Label != '')).mark_text(
-        fontSize=11, fontWeight='bold', color=ink).encode(
+        fontSize=13 if big else 11, fontWeight='bold', color=ink).encode(
         x=alt.X('Mid:Q', scale=alt.Scale(domain=[lo, hi])), y=y, text='Label:N', tooltip=tooltip)
         for lane, ink in LANE_TEXT.items()]
     diamonds = base.transform_filter(alt.datum.Lane == 'Deadline').mark_point(
-        shape='diamond', size=190, filled=True, opacity=1).encode(x=x)
-    layers = [bars, *texts, diamonds]
+        shape='diamond', size=260 if big else 190, filled=True, opacity=1).encode(x=x)
+    if pickable:
+        # Clicks on a bar or its label, on a deadline, or on an empty part of the plot all count.
+        area = alt.Chart(pd.DataFrame({'Start': [lo], 'End': [hi]})).mark_rect(fill='transparent').encode(
+            x=alt.X('Start:Q', scale=alt.Scale(domain=[lo, hi])), x2='End:Q').add_params(
+            alt.selection_point(name='pick_area', on='click', clear=False))
+        bars = bars.add_params(alt.selection_point(name='pick_bar', on='click', clear=False))
+        texts = [t.add_params(alt.selection_point(name=f'pick_text_{i}', on='click', clear=False))
+                 for i, t in enumerate(texts)]
+        diamonds = diamonds.add_params(alt.selection_point(name='pick_due', on='click', clear=False))
+        layers = [area, bars, *texts, diamonds]
+    else:
+        layers = [bars, *texts, diamonds]
     now_h = now.hour + now.minute / 60
     if day == now.date() and lo <= now_h <= hi:
         # Version 1.10: the current time is an orange badge above the chart (it covers nothing) with a line drawn
@@ -933,31 +1015,62 @@ def day_chart(timeline: dict, day: date, now: datetime) -> alt.LayerChart:
         at = alt.X('Start:Q', scale=alt.Scale(domain=[lo, hi]))
         align = 'left' if now_h - lo < (hi - lo) * 0.12 else 'right' if hi - now_h < (hi - lo) * 0.12 else 'center'
         nudge = {'left': -5, 'center': 0, 'right': 5}[align]
-        layers.insert(0, alt.Chart(marker).mark_rule(color=NOW_COLOUR, size=2.5, opacity=0.9).encode(x=at))
+        layers.insert(1 if pickable else 0,
+                      alt.Chart(marker).mark_rule(color=NOW_COLOUR, size=2.5, opacity=0.9).encode(x=at))
         layers.append(alt.Chart(marker).mark_text(
             align=align, baseline='bottom', dx=nudge, dy=-4, fontSize=13, fontWeight='bold', color=NOW_COLOUR
         ).encode(x=at, y=alt.value(0), text='Text:N'))
-    return alt.layer(*layers).properties(height=40 * len(lanes) + 95, padding={'top': 26, 'left': 5, 'right': 12,
-                                                                                 'bottom': 5})
+    chart = alt.layer(*layers).properties(height=(62 if big else 40) * len(lanes) + 95,
+                                          padding={'top': 26, 'left': 5, 'right': 12, 'bottom': 5})
+    if big:
+        chart = chart.properties(title=alt.TitleParams(title, anchor='start', fontSize=18, offset=34))
+    return chart
 
 
-def show_day_chart(day: date, now: datetime, *, key: str) -> None:
-    """The day chart with a one-line summary under it (version 1.9)."""
+def pick_names() -> list[str]:
+    """All click selections of a pickable day chart (one per text layer as well)."""
+    return [*PICKS, *(f'pick_text_{i}' for i in range(len(LANE_TEXT)))]
+
+
+def enlarge_day_chart(timeline: dict, day: date, now: datetime, title: str) -> None:
+    """Version 1.11: a larger copy of the day chart in a pop-up, labelled with what it shows."""
+    def body() -> None:
+        st.altair_chart(day_chart(timeline, day, now, title=f'📌 {title} · {day:%A %d %B %Y}'), width='stretch')
+        st.caption(day_summary(timeline, day, now))
+    # Closing the pop-up reruns the page, so the chart under it is drawn afresh and can be clicked again.
+    st.dialog(f'📌 {title}', width='large', on_dismiss='rerun')(body)()
+
+
+def show_day_chart(day: date, now: datetime, *, key: str, title: str | None = None) -> None:
+    """The day chart with a one-line summary under it (version 1.9). Version 1.11: clicking the chart opens a
+    larger, labelled copy in a pop-up (the selection is reset each time so the pop-up opens once per click)."""
     timeline = day_timeline(day=day, now=now)
     if not timeline['rows']:
         st.caption(f'Nothing on {day:%A %d %B} and no spare time left within your study hours.')
         return
-    st.altair_chart(day_chart(timeline, day, now), width='stretch', key=key)
+    title = title or ("Today's schedule" if day == now.date() else f'Schedule for {day:%a %d %b}')
+    round_key = f'{key}_round'
+    names = pick_names()
+    event = st.altair_chart(day_chart(timeline, day, now, pickable=True), width='stretch',
+                            key=f'{key}_{st.session_state.get(round_key, 0)}', on_select='rerun',
+                            selection_mode=names)
+    if any((event.selection or {}).get(name) for name in names):
+        st.session_state[round_key] = st.session_state.get(round_key, 0) + 1
+        enlarge_day_chart(timeline, day, now, title)
+    st.caption(day_summary(timeline, day, now) + ' 🔍 Click the chart to see it larger.')
+
+
+def day_summary(timeline: dict, day: date, now: datetime) -> str:
     counts = {lane: sum(r['lane'] == lane for r in timeline['rows']) for lane in LANE_COLOURS}
     free, opened = timeline['free_minutes'], timeline['open_minutes']
     left = hours_text(free) if free else 'none'
     if free < opened:
         left += f' (your daily study limit; the spare time adds up to {hours_text(opened)})'
     planned = ' · '.join(f'{counts[k]} {k.lower()}' for k in (DO_ASSIGNMENT, STUDY_REVISE, OTHER_TASK) if counts[k])
-    st.caption(f"{counts['Class / event']} class(es) or event(s) · " + (planned or 'no academic tasks planned')
-               + f" · {counts['Deadline']} deadline(s) · study time left: {left}."
-               + (' The orange line is now.' if day == now.date() else '')
-               + ' Green is spare time (the gap around classes is left out). Hover for details.')
+    return (f"{counts['Class / event']} class(es) or event(s) · " + (planned or 'no academic tasks planned')
+            + f" · {counts['Deadline']} deadline(s) · study time left: {left}."
+            + (' The orange line is now.' if day == now.date() else '')
+            + ' Green is spare time (the gap around classes is left out). Hover for details.')
 
 
 def hours_text(minutes: int) -> str:
@@ -1027,6 +1140,59 @@ def weekly_calendar() -> None:
 
 
 # ------------------------------------------------------------------------ reminders
+def answer_reminder(item: dict, action: str, minutes: int | None = None) -> None:
+    """Acknowledge, dismiss or snooze a reminder, then show the result (Home and Reminder Centre)."""
+    try:
+        respond_to_reminder(item['id'], action=action, now=local_now(),
+                            snooze_minutes=int(minutes) if action == 'Snooze' else None)
+    except DATA_ERRORS as exc:
+        st.error(str(exc))
+    else:
+        flash_success({'Acknowledge': f"Reminder for “{item['task_title']}” acknowledged.",
+                       'Dismiss': 'Reminder dismissed — recorded for adaptive timing.',
+                       'Snooze': f'Reminder snoozed for {minutes} minutes.'}[action])
+
+
+def reminder_card(item: dict, prefix: str, *, compact: bool = False) -> None:
+    """One due reminder with its actions. ``compact`` (Home panel, version 1.11) puts the snooze lengths in a
+    pop-over instead of a drop-down."""
+    with st.container(border=True, key=f'{prefix}_reminder_{item["id"]}'):
+        heading = f"{reminder_kind(item['kind'])} · {item['task_title']}"
+        if compact:
+            icon = '🔴' if item['priority_level'] == 'High' else '🟠' if item['priority_level'] == 'Medium' else '🔵'
+            st.markdown(f'{icon} **{heading}**')
+            st.caption(item['explanation'])
+            # Acknowledge on its own row, Snooze and Dismiss under it, so no label is cut short in the narrow panel
+            if st.button('✓ Acknowledge', key=f'{prefix}_ack_{item["id"]}', width='stretch', type='primary',
+                         help='I have seen it; this reminder is done.'):
+                answer_reminder(item, 'Acknowledge')
+            b, c = st.columns(2, gap='small')
+            # Only the lengths that end before the event or deadline itself
+            left = datetime.fromisoformat(item['target_at']) - local_now()
+            lengths = [m for m in SNOOZE_OPTIONS if timedelta(minutes=m) < left]
+            with b.popover('💤 Snooze', width='stretch', help='Remind me again later.'):
+                for minutes in lengths:
+                    if st.button(f'{minutes} min', key=f'{prefix}_snooze_{minutes}_{item["id"]}', width='stretch'):
+                        answer_reminder(item, 'Snooze', minutes)
+                if not lengths:
+                    st.caption('It starts too soon to snooze.')
+            if c.button('✕ Dismiss', key=f'{prefix}_dismiss_{item["id"]}', width='stretch',
+                        help='Not needed; StudyFlow learns from dismissed reminders.'):
+                answer_reminder(item, 'Dismiss')
+            return
+        (st.warning if item['priority_level'] == 'High' else st.info)(heading)
+        st.write(item['explanation'])
+        st.caption('Reminder due: ' + fmt_dt(item['scheduled_at']) + ' · Event/deadline: '
+                   + fmt_dt(item['target_at']) + ' · '
+                   + ('Previously snoozed' if item['status'] == 'Snoozed' else 'New alert'))
+        a, b, c, d = st.columns([1.15, 1.1, 1.1, 2.0])
+        length = d.selectbox('Snooze minutes', SNOOZE_OPTIONS, index=1, key=f'snooze_duration_{item["id"]}')
+        for column, label, action in ((a, '✓ Acknowledge', 'Acknowledge'), (b, 'Dismiss', 'Dismiss'),
+                                      (c, 'Snooze', 'Snooze')):
+            if column.button(label, key=f'{action}_{item["id"]}'):
+                answer_reminder(item, action, int(length))
+
+
 def reminder_centre() -> None:
     now = local_now()
     st.title('🔔 Adaptive reminder centre')
@@ -1050,27 +1216,7 @@ def reminder_centre() -> None:
     if not due:
         st.success('No reminders currently require action.')
     for item in due:
-        with st.container(border=True):
-            heading = f"{reminder_kind(item['kind'])} · {item['task_title']}"
-            (st.warning if item['priority_level'] == 'High' else st.info)(heading)
-            st.write(item['explanation'])
-            st.caption('Reminder due: ' + fmt_dt(item['scheduled_at']) + ' · Event/deadline: '
-                       + fmt_dt(item['target_at']) + ' · '
-                       + ('Previously snoozed' if item['status'] == 'Snoozed' else 'New alert'))
-            a, b, c, d = st.columns([1.15, 1.1, 1.1, 2.0])
-            length = d.selectbox('Snooze minutes', SNOOZE_OPTIONS, index=1, key=f'snooze_duration_{item["id"]}')
-            for column, label, action in ((a, '✓ Acknowledge', 'Acknowledge'), (b, 'Dismiss', 'Dismiss'),
-                                          (c, 'Snooze', 'Snooze')):
-                if column.button(label, key=f'{action}_{item["id"]}'):
-                    try:
-                        respond_to_reminder(item['id'], action=action, now=local_now(),
-                                            snooze_minutes=int(length) if action == 'Snooze' else None)
-                    except DATA_ERRORS as exc:
-                        st.error(str(exc))
-                    else:
-                        flash_success({'Acknowledge': 'Reminder acknowledged.',
-                                       'Dismiss': 'Reminder dismissed — recorded for adaptive timing.',
-                                       'Snooze': f'Reminder snoozed for {length} minutes.'}[action])
+        reminder_card(item, 'centre')
     st.divider()
     st.subheader('Upcoming reminders')
     upcoming = [r for r in history if r['status'] in ('Pending', 'Snoozed')
@@ -1124,6 +1270,110 @@ QUICK_QUESTIONS = ('What should I prioritise first?', 'Help me plan my day', 'Su
                    'When am I busy this week?', 'I finished my task')
 
 
+def chat_quick_buttons(texts, prefix: str, columns: int = 3) -> str | None:
+    """Example or follow-up question buttons; returns the one pressed (version 1.8, shared since 1.11)."""
+    cols = st.columns(columns)
+    picked = None
+    for index, text in enumerate(texts):
+        if cols[index % columns].button(text, key=f'{prefix}_{index}_{text}', width='stretch'):
+            picked = text
+    return picked
+
+
+def clear_chat() -> None:
+    st.session_state['chat_messages'] = []
+    for key in ('chat_pending_action', 'chat_last_change', 'chat_follow_ups'):
+        st.session_state.pop(key, None)
+
+
+def ask_chat(question: str) -> None:
+    """Answer one question and keep it in the shared conversation (💬 AI Chatbot page and the Home panel).
+
+    Live LLM settings are the ones last chosen on the chatbot page; without them the offline assistant answers."""
+    live = st.session_state.get('chat_live') or {}
+    pending = st.session_state.get('chat_pending_action')
+    if pending and pending['action'] == 'save_blocks':
+        st.session_state.pop('chat_pending_action', None)   # a new question skips the unsaved suggestion
+    messages = st.session_state.setdefault('chat_messages', [])
+    prior = [{'role': m['role'], 'content': m['content']} for m in messages]
+    messages.append({'role': 'user', 'content': question})
+    env = llm_settings()
+    try:
+        response = answer_question(question, now=local_now(), history=prior, api_key=live.get('api_key', ''),
+                                   consent=live.get('consent', False), model=live.get('model', env['model']),
+                                   base_url=live.get('base_url', env['base_url']),
+                                   last_change=st.session_state.get('chat_last_change'))
+    except (ValueError, ChatbotError, sqlite3.Error) as exc:
+        response = {'mode': 'error', 'intent': '-', 'text': '⚠️ ' + str(exc), 'proposal': None, 'elapsed_ms': 0}
+    mode_label = {'offline': 'Offline assistant', 'llm': 'Live LLM — check critical details',
+                  'offline_fallback': 'Live AI unavailable — offline answer', 'confirmation': 'Needs confirmation',
+                  'clarify': 'Needs more detail', 'error': 'Error'}[response['mode']]
+    messages.append({
+        'role': 'assistant', 'content': response['text'],
+        'meta': f"{mode_label} · intent: {response['intent']} · read by "
+                f"{response.get('understood_by', 'rules')}"
+                + (f" ({response['nlu']['confidence']:.0%} sure)"
+                   if response.get('nlu') and response.get('understood_by') == 'language model' else '')
+                + f" · {response['elapsed_ms']:.0f} ms"})
+    if response.get('proposal'):
+        st.session_state['chat_pending_action'] = response['proposal']
+    st.session_state['chat_follow_ups'] = response.get('follow_ups') or []
+    st.session_state['chat_messages'] = messages[-30:]
+
+
+def run_chat_change(change: dict) -> None:
+    """Version 1.8: run a confirmed change and keep its undo record (only the last one)."""
+    try:
+        outcome, undo = apply_action(change, now=local_now())
+    except DATA_ERRORS as exc:
+        st.session_state['chat_messages'].append({'role': 'assistant', 'content': '⚠️ ' + str(exc)})
+        st.session_state['chat_follow_ups'] = []
+    else:
+        st.session_state['chat_messages'].append({'role': 'assistant', 'content': '✅ ' + outcome})
+        if change['action'] == 'undo':
+            st.session_state.pop('chat_last_change', None)
+            st.session_state['chat_follow_ups'] = ['What is due this week?', 'Help me plan my day']
+        else:
+            st.session_state['chat_last_change'] = undo
+            st.session_state['chat_follow_ups'] = after_change_follow_ups(change['action'])
+    st.session_state.pop('chat_pending_action', None)
+    st.rerun()
+
+
+def chat_pending_controls(prefix: str) -> dict | None:
+    """Confirm / cancel (or save / not now) for the change the assistant proposed; returns it."""
+    pending = st.session_state.get('chat_pending_action')
+    narrow = prefix == 'home'     # the Home panel is narrow, so its button labels are shorter
+    if pending and pending['action'] == 'save_blocks':
+        # Version 1.4: a plan suggestion can be saved straight from the chat. Typing a new question skips it.
+        with st.container(border=True):
+            st.info(f"{pending['count']} suggested academic task(s) are not saved yet: " + '; '.join(
+                f"{block_type(b)}: {b['task_title']} {fmt_dt(b['start_at'])}" for b in pending['blocks'][:4])
+                + ('…' if pending['count'] > 4 else '') + '.')
+            ok_col, cancel_col = st.columns(2)
+            if ok_col.button(f"💾 Save {pending['count']}" if narrow else f"💾 Save these {pending['count']}",
+                             type='primary', key=f'{prefix}_save_blocks', width='stretch'):
+                run_chat_change(pending)
+            if cancel_col.button('Not now', key=f'{prefix}_skip_blocks', width='stretch'):
+                st.session_state.pop('chat_pending_action', None)
+                st.session_state['chat_messages'].append({'role': 'assistant',
+                                                          'content': 'Okay, the blocks were not saved.'})
+                st.rerun()
+    elif pending:
+        with st.container(border=True):
+            st.warning('Pending confirmation: ' + pending_summary(pending) + ' Nothing has been changed yet.')
+            ok_col, cancel_col = st.columns(2)
+            label = 'Undo it' if pending['action'] == 'undo' else '✓ Confirm' if narrow else 'Confirm change'
+            if ok_col.button(label, type='primary', key=f'{prefix}_confirm', width='stretch'):
+                run_chat_change(pending)
+            if cancel_col.button('Cancel', key=f'{prefix}_cancel', width='stretch'):
+                st.session_state.pop('chat_pending_action', None)
+                st.session_state['chat_messages'].append({'role': 'assistant',
+                                                          'content': 'Change cancelled; no data was modified.'})
+                st.rerun()
+    return pending
+
+
 def chatbot_page() -> None:
     st.title('💬 AI productivity chatbot')
     st.caption('Ask about your tasks and schedule in natural language (FR5). Answers are grounded on your saved data.')
@@ -1146,6 +1396,8 @@ def chatbot_page() -> None:
                                   value=False, key='chat_consent')
     api_key = '' if public else (typed_key or env['api_key'])
     live = consent and (api_key or is_local_endpoint(base_url))
+    # Version 1.11: remembered for the assistant panel on Home (widget values are dropped when the page changes)
+    st.session_state['chat_live'] = {'api_key': api_key, 'base_url': base_url, 'model': model, 'consent': consent}
     if live:
         st.success('Live LLM mode: answers come from the configured model using your current data.')
     else:
@@ -1169,11 +1421,10 @@ def chatbot_page() -> None:
             'Chat text is not stored in the database.', icon='🔒')
     # Version 1.8: example buttons while the chat is empty; afterwards, follow-up buttons that fit the last answer.
     def quick_buttons(texts, prefix: str) -> None:
-        cols = st.columns(3)
-        for index, text in enumerate(texts):
-            if cols[index % 3].button(text, key=f'{prefix}_{index}_{text}', width='stretch'):
-                st.session_state['chat_queued_question'] = text
-                st.rerun()
+        picked = chat_quick_buttons(texts, prefix)
+        if picked:
+            st.session_state['chat_queued_question'] = picked
+            st.rerun()
     if not st.session_state['chat_messages']:
         st.caption('Try a question:')
         quick_buttons(QUICK_QUESTIONS, 'quick')
@@ -1195,59 +1446,13 @@ def chatbot_page() -> None:
                         st.caption(item['meta'])
     else:
         st.caption('Your conversation will appear here. Ask a question below or press one of the examples.')
-    pending = st.session_state.get('chat_pending_action')
-
-    def run_change(change: dict) -> None:
-        """Version 1.8: run a confirmed change and keep its undo record (only the last one)."""
-        try:
-            outcome, undo = apply_action(change, now=local_now())
-        except DATA_ERRORS as exc:
-            st.session_state['chat_messages'].append({'role': 'assistant', 'content': '⚠️ ' + str(exc)})
-            st.session_state['chat_follow_ups'] = []
-        else:
-            st.session_state['chat_messages'].append({'role': 'assistant', 'content': '✅ ' + outcome})
-            if change['action'] == 'undo':
-                st.session_state.pop('chat_last_change', None)
-                st.session_state['chat_follow_ups'] = ['What is due this week?', 'Help me plan my day']
-            else:
-                st.session_state['chat_last_change'] = undo
-                st.session_state['chat_follow_ups'] = after_change_follow_ups(change['action'])
-        st.session_state.pop('chat_pending_action', None)
-        st.rerun()
-    if pending and pending['action'] == 'save_blocks':
-        # Version 1.4: a plan suggestion can be saved straight from the chat. Typing a new question skips it.
-        with st.container(border=True):
-            st.info(f"{pending['count']} suggested academic task(s) are not saved yet: " + '; '.join(
-                f"{block_type(b)}: {b['task_title']} {fmt_dt(b['start_at'])}" for b in pending['blocks'][:4])
-                + ('…' if pending['count'] > 4 else '') + '.')
-            ok_col, cancel_col = st.columns(2)
-            if ok_col.button(f"💾 Save these {pending['count']}", type='primary', key='chat_save_blocks'):
-                run_change(pending)
-            if cancel_col.button('Not now', key='chat_skip_blocks'):
-                st.session_state.pop('chat_pending_action', None)
-                st.session_state['chat_messages'].append({'role': 'assistant',
-                                                          'content': 'Okay, the blocks were not saved.'})
-                st.rerun()
-    elif pending:
-        with st.container(border=True):
-            st.warning('Pending confirmation: ' + pending_summary(pending) + ' Nothing has been changed yet.')
-            ok_col, cancel_col = st.columns(2)
-            if ok_col.button('Undo it' if pending['action'] == 'undo' else 'Confirm change', type='primary',
-                             key='chat_confirm'):
-                run_change(pending)
-            if cancel_col.button('Cancel', key='chat_cancel'):
-                st.session_state.pop('chat_pending_action', None)
-                st.session_state['chat_messages'].append({'role': 'assistant',
-                                                          'content': 'Change cancelled; no data was modified.'})
-                st.rerun()
+    pending = chat_pending_controls('chat')
     follow = st.session_state.get('chat_follow_ups') or []
     if follow and st.session_state['chat_messages'] and (not pending or pending['action'] == 'save_blocks'):
         st.caption('Ask next:')
         quick_buttons(follow, 'follow')
     if st.button('Clear conversation', key='chat_clear'):
-        st.session_state['chat_messages'] = []
-        for key in ('chat_pending_action', 'chat_last_change', 'chat_follow_ups'):
-            st.session_state.pop(key, None)
+        clear_chat()
         st.rerun()
     with st.container(key='chat_input_box'):   # inside a container, so the input is not pinned to the page bottom
         typed = st.chat_input('Ask StudyFlow… e.g. “I have an exam next Monday” or “Move task #2 to Friday 5pm”',
@@ -1255,31 +1460,8 @@ def chatbot_page() -> None:
                               disabled=bool(pending) and pending['action'] != 'save_blocks')
     question = typed or st.session_state.pop('chat_queued_question', None)
     if question:
-        if pending and pending['action'] == 'save_blocks':
-            st.session_state.pop('chat_pending_action', None)   # a new question skips the unsaved suggestion
-        prior = [{'role': m['role'], 'content': m['content']} for m in st.session_state['chat_messages']]
-        st.session_state['chat_messages'].append({'role': 'user', 'content': question})
-        try:
-            with st.spinner('Thinking…'):
-                response = answer_question(question, now=local_now(), history=prior, api_key=api_key,
-                                           consent=consent, model=model, base_url=base_url,
-                                           last_change=st.session_state.get('chat_last_change'))
-        except (ValueError, ChatbotError, sqlite3.Error) as exc:
-            response = {'mode': 'error', 'intent': '-', 'text': '⚠️ ' + str(exc), 'proposal': None, 'elapsed_ms': 0}
-        mode_label = {'offline': 'Offline assistant', 'llm': 'Live LLM — check critical details',
-                      'offline_fallback': 'Live AI unavailable — offline answer', 'confirmation': 'Needs confirmation',
-                      'clarify': 'Needs more detail', 'error': 'Error'}[response['mode']]
-        st.session_state['chat_messages'].append({
-            'role': 'assistant', 'content': response['text'],
-            'meta': f"{mode_label} · intent: {response['intent']} · read by "
-                    f"{response.get('understood_by', 'rules')}"
-                    + (f" ({response['nlu']['confidence']:.0%} sure)"
-                       if response.get('nlu') and response.get('understood_by') == 'language model' else '')
-                    + f" · {response['elapsed_ms']:.0f} ms"})
-        if response.get('proposal'):
-            st.session_state['chat_pending_action'] = response['proposal']
-        st.session_state['chat_follow_ups'] = response.get('follow_ups') or []
-        st.session_state['chat_messages'] = st.session_state['chat_messages'][-30:]
+        with st.spinner('Thinking…'):
+            ask_chat(question)
         st.rerun()
 
 
