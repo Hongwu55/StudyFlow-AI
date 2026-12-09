@@ -1,7 +1,7 @@
 """Shared helpers for the reproducible evaluation scripts.
 
 Every evaluation runs against a NEW temporary SQLite database filled with synthetic,
-fictional records (CP1 section 3.5.2). The student's real database is never opened.
+fictional records. The student's real database is never opened.
 """
 from __future__ import annotations
 

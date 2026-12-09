@@ -83,7 +83,7 @@ def rejected(fn) -> bool:
     return False
 
 
-# =============================================================== FUNCTIONAL TESTS (FR1–FR6)
+# =============================================================== FUNCTIONAL TESTS (FR1–FR7)
 @case('FT', 'FT01', 'FR1', 'Create a task with all attributes',
       'Task stored with title, description, deadline, duration, category, importance, difficulty, status')
 def ft01(db):
@@ -378,7 +378,7 @@ def ft24(db):
         bool(agenda) and ordered and same_day
 
 
-@case('FT', 'FT25', 'CP1 Table 5', 'Productivity insights',
+@case('FT', 'FT25', 'FR7', 'Productivity insights',
       'Completion, on-time, plan-coverage, recommendation- and reminder-acceptance rates computed from activity')
 def ft25(db):
     seeded(db)
@@ -391,7 +391,7 @@ def ft25(db):
             f"acceptance {d['planning']['recommendation_acceptance_rate_pct']}%"), ok
 
 
-@case('FT', 'FT26', 'CP1 §3.11', 'Export and erase personal data',
+@case('FT', 'FT26', 'FR7', 'Export and erase personal data',
       'Export holds all 7 tables; erase refused without DELETE; erase with DELETE leaves 0 records')
 def ft26(db):
     seeded(db)
@@ -403,7 +403,7 @@ def ft26(db):
         len(payload['tables']) == 7 and refused and left == 0
 
 
-@case('FT', 'FT27', 'CP1 Table 5', 'Evaluation tools (SUS and audit)',
+@case('FT', 'FT27', 'FR7', 'Evaluation tools (SUS and audit)',
       'SUS of all-neutral answers = 50 and ideal answers = 100; audit runs 7 checks, all PASS on seeded data')
 def ft27(db):
     seeded(db)
@@ -998,7 +998,7 @@ def nft16(db):
             f'database path configurable={configurable}'), rank['p95_ms'] < 1000 and listing['p95_ms'] < 100 and configurable
 
 
-@case('NFT', 'NFT17', 'Ethics / fairness (CP1 §3.11)', 'No category bias in recommendations',
+@case('NFT', 'NFT17', 'Fairness (NFR8)', 'No category bias in recommendations',
       'Swapping a task category (Exam ↔ Study ↔ Other) changes neither its score nor its reminders',
       'Rank and generate reminders for identical tasks that differ only in category')
 def nft17(db):

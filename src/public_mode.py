@@ -5,7 +5,8 @@ The normal app is a single-user local prototype with one SQLite file. On a share
 server that would let every visitor see and change everyone else's tasks, so public mode:
 
 * gives each visitor a private, temporary SQLite database, chosen by a random 128-bit token
-  that is kept in the page address (``?s=<token>``), so refreshing the page keeps the data;
+  that is kept only in the visitor's own browser (``localStorage``), so refreshing the page keeps the data
+  and a shared or copied link never opens another visitor's database (version 1.15.1, see ``choose_database``);
 * fills each new database with the fictional demo records used by the evaluation tasks;
 * deletes databases that have not been used for ``RETENTION_HOURS``;
 * turns off the live LLM mode, so visitors are never asked for an API key.
@@ -21,6 +22,8 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Mapping
+
+from src import browser_backup
 
 RETENTION_HOURS = 24
 _TOKEN = re.compile(r'[0-9a-f]{32}')
@@ -71,6 +74,39 @@ def session_db(token: str, base: Path) -> Path:
     if not valid_token(token):
         raise ValueError('Invalid session token.')
     return Path(base) / f'{token}.sqlite3'
+
+
+def choose_database(answer: object, base: Path) -> tuple[str | None, str]:
+    """Pick this visitor's private database from what their browser sent (version 1.15.1).
+
+    Until version 1.15 the token was also in the page address (``?s=<token>``). Anyone who received a copied link
+    therefore opened the same database, so a student who shared the address shared their data. The token is now
+    kept only in the visitor's own browser, and a token in the page address is ignored.
+
+    ``answer`` is the browser's reply: ``{"token": ..., "payload": <browser copy>}``, with ``"legacy": true`` when the
+    copy was saved by version 1.15 or earlier. Returns ``(token, how)``:
+
+    * ``kept`` -- the server still has the database of this browser's token;
+    * ``restored`` -- the server lost it (restart) and the browser's checked copy was restored;
+    * ``moved`` -- a copy from version 1.15 or earlier: its token may have been shared through a link, so the copy
+      is moved to a new token that only this browser knows, and the old shared database is never opened;
+    * ``new`` -- nothing usable (``token`` is None): the caller creates a new database.
+    """
+    if not isinstance(answer, dict) or not valid_token(answer.get('token')):
+        return None, 'new'
+    token, payload, base = answer['token'], answer.get('payload'), Path(base)
+    base.mkdir(parents=True, exist_ok=True)
+    if answer.get('legacy'):
+        fresh = new_token()
+        if browser_backup.restore(payload, token, session_db(fresh, base)):
+            return fresh, 'moved'
+        return None, 'new'
+    path = session_db(token, base)
+    if path.exists():
+        return token, 'kept'
+    if browser_backup.restore(payload, token, path):
+        return token, 'restored'
+    return None, 'new'
 
 
 def purge_expired(base: Path, now: float | None = None, hours: float = RETENTION_HOURS) -> int:

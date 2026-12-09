@@ -248,7 +248,7 @@
       "Function": "Weekly calendar view",
       "Expected output": "Week contains every class, saved session and open deadline in the week",
       "Test procedure": "",
-      "Actual output": "{'Fixed event': 6, 'Study session': 5, 'Deadline': 4}; expected deadlines 4",
+      "Actual output": "{'Fixed event': 6, 'Academic task': 5, 'Deadline': 4}; expected deadlines 4",
       "Status": "Pass"
     },
     {
@@ -264,7 +264,7 @@
     {
       "kind": "FT",
       "Test ID": "FT25",
-      "Requirement": "CP1 Table 5",
+      "Requirement": "FR7",
       "Function": "Productivity insights",
       "Expected output": "Completion, on-time, plan-coverage, recommendation- and reminder-acceptance rates computed from activity",
       "Test procedure": "",
@@ -274,7 +274,7 @@
     {
       "kind": "FT",
       "Test ID": "FT26",
-      "Requirement": "CP1 §3.11",
+      "Requirement": "FR7",
       "Function": "Export and erase personal data",
       "Expected output": "Export holds all 7 tables; erase refused without DELETE; erase with DELETE leaves 0 records",
       "Test procedure": "",
@@ -284,7 +284,7 @@
     {
       "kind": "FT",
       "Test ID": "FT27",
-      "Requirement": "CP1 Table 5",
+      "Requirement": "FR7",
       "Function": "Evaluation tools (SUS and audit)",
       "Expected output": "SUS of all-neutral answers = 50 and ideal answers = 100; audit runs 7 checks, all PASS on seeded data",
       "Test procedure": "",
@@ -378,7 +378,7 @@
       "Function": "Calendar reflects stored records",
       "Expected output": "Counts of classes, sessions and deadlines in the calendar equal the database records in range",
       "Test procedure": "",
-      "Actual output": "calendar {'Fixed event': 6, 'Study session': 13, 'Deadline': 5}; database events 6, sessions 13, deadlines 5",
+      "Actual output": "calendar {'Fixed event': 6, 'Academic task': 13, 'Deadline': 5}; database events 6, sessions 13, deadlines 5",
       "Status": "Pass"
     },
     {
@@ -458,7 +458,7 @@
       "Function": "Priority calculation time",
       "Expected output": "p95 < 100 ms for 120 tasks",
       "Test procedure": "Rank 120 synthetic tasks 15 times; record p95 latency",
-      "Actual output": "p95 4.005 ms (median 3.727 ms)",
+      "Actual output": "p95 1.038 ms (median 0.837 ms)",
       "Status": "Pass"
     },
     {
@@ -468,7 +468,7 @@
       "Function": "Schedule generation time",
       "Expected output": "p95 < 2,000 ms for 60 tasks and 20 fixed events over 7 days",
       "Test procedure": "Generate a 7-day auto-strategy plan 5 times; record p95 latency",
-      "Actual output": "p95 23.36 ms (median 7.44 ms)",
+      "Actual output": "p95 3.578 ms (median 3.274 ms)",
       "Status": "Pass"
     },
     {
@@ -478,7 +478,7 @@
       "Function": "Database query time",
       "Expected output": "p95 < 50 ms to list 500 tasks",
       "Test procedure": "Insert 500 tasks; time list_tasks() 15 times",
-      "Actual output": "p95 2.662 ms for 500 rows",
+      "Actual output": "p95 5.618 ms for 500 rows",
       "Status": "Pass"
     },
     {
@@ -488,7 +488,7 @@
       "Function": "Chatbot response time (offline mode)",
       "Expected output": "p95 < 500 ms with 60 tasks",
       "Test procedure": "Ask 5 typical questions 3 times each through answer_question()",
-      "Actual output": "p95 per question [17.259, 9.462, 7.258, 16.385, 13.08] ms",
+      "Actual output": "p95 per question [25.07, 14.413, 15.064, 29.388, 24.335] ms",
       "Status": "Pass"
     },
     {
@@ -498,7 +498,7 @@
       "Function": "Page response time in the interface",
       "Expected output": "Median page switch < 1,000 ms (seeded data)",
       "Test procedure": "AppTest: switch to each of the 11 pages twice and time each rerun (first cold start reported separately)",
-      "Actual output": "median 190 ms, max 258 ms; first run in this process 356 ms",
+      "Actual output": "median 319 ms, max 551 ms; first run in this process 749 ms",
       "Status": "Pass"
     },
     {
@@ -558,7 +558,7 @@
       "Function": "Consistency under random use",
       "Expected output": "After 400 random operations: 0 unexpected errors and integrity audit 7/7 PASS",
       "Test procedure": "Random sequence of create/edit/complete/delete tasks, add events, plan/accept/move/delete sessions and reminder responses with an advancing clock; invalid operations must be refused cleanly",
-      "Actual output": "0 unexpected error(s); 39 invalid operations refused cleanly; audit 7/7 PASS; final state 37 tasks, 33 sessions",
+      "Actual output": "0 unexpected error(s); 45 invalid operations refused cleanly; audit 7/7 PASS; final state 38 tasks, 41 sessions",
       "Status": "Pass"
     },
     {
@@ -578,7 +578,7 @@
       "Function": "Separation of AI and interface components",
       "Expected output": "No service/AI module imports Streamlit or app.py; the UI calls services only; automated tests exist for every module",
       "Test procedure": "Static import analysis (Python AST) of src/*.py and app.py; count test functions",
-      "Actual output": "service modules importing UI: none; app.py uses 13 service modules; 267 test functions",
+      "Actual output": "service modules importing UI: none; app.py uses 13 service modules; 390 test functions",
       "Status": "Pass"
     },
     {
@@ -588,13 +588,13 @@
       "Function": "Behaviour at larger data volumes",
       "Expected output": "With 1,000 tasks: ranking p95 < 1 s and listing p95 < 100 ms; database location configurable",
       "Test procedure": "Insert 1,000 synthetic tasks; time ranking and listing; check STUDYFLOW_DB support",
-      "Actual output": "ranking p95 32.763 ms; listing p95 16.65 ms; database path configurable=True",
+      "Actual output": "ranking p95 8.913 ms; listing p95 4.948 ms; database path configurable=True",
       "Status": "Pass"
     },
     {
       "kind": "NFT",
       "Test ID": "NFT17",
-      "Requirement": "Ethics / fairness (CP1 §3.11)",
+      "Requirement": "Fairness (NFR8)",
       "Function": "No category bias in recommendations",
       "Expected output": "Swapping a task category (Exam ↔ Study ↔ Other) changes neither its score nor its reminders",
       "Test procedure": "Rank and generate reminders for identical tasks that differ only in category",

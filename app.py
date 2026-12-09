@@ -46,7 +46,7 @@ from src.task_service import (ACTIVITY_ICONS, CATEGORIES, DO_ASSIGNMENT, OTHER_T
 APP_NAME = 'StudyFlow AI'
 PAGE_TITLE = 'MyAI Schedule'          # version 1.13: the browser tab title
 HOME_HEADING = 'AI-Powered Student Productivity and Schedule Management System'
-APP_VERSION = '1.15 (CP2 final)'
+APP_VERSION = '1.15.1 (CP2 final)'
 # Version 1.10: planned academic tasks are coloured by what they are for (Do assignment / Study / revise / Other).
 KIND_COLOURS = {'Fixed event': '#94A3B8', 'Do assignment': '#2563EB', 'Study / revise': '#B45309',
                 'Other task': '#0F766E', 'Deadline': '#DC2626'}
@@ -1804,7 +1804,11 @@ def preferences_page() -> None:
                 flash_success('Reminder preferences saved.')
     st.caption('Quiet hours may cross midnight (e.g. 22:00–08:00). Equal times disable quiet hours.')
     st.subheader('Data and privacy')
-    st.write('All data stays in a local SQLite file on this computer. You can export or permanently erase it.')
+    if st.session_state.get('public_mode'):
+        st.write('On this test website your data is in a private, temporary database that only this browser can '
+                 'open, with a copy in this browser. You can export or permanently erase it.')
+    else:
+        st.write('All data stays in a local SQLite file on this computer. You can export or permanently erase it.')
     c1, c2 = st.columns(2)
     with c1:
         if st.button('Prepare data export'):
@@ -1926,7 +1930,7 @@ def demo_records_box() -> None:
         text, action = st.columns([3, 1], vertical_alignment='center')
         text.markdown('**🧪 Sample demo records** — fictional tasks and classes for trying StudyFlow out. They are '
                       'added only when there are no tasks or fixed events yet.')
-        where = ('Public test version: your data is private to this page link.'
+        where = ('Public test version: your data is private to this browser.'
                  if st.session_state.get('public_mode') else
                  'Single-user local prototype · data stored in SQLite on this computer.')
         text.caption(f'StudyFlow AI version {APP_VERSION} · {where}')
@@ -2097,22 +2101,44 @@ def public_settings() -> dict:
 
 # Browser copy of a public visitor's data (src/browser_backup.py). The script runs in the app page (Streamlit
 # components v2) and only uses this site's localStorage; it never sends the data anywhere else.
+# Version 1.15.1: the browser also keeps the visitor's database token, which is no longer in the page address, so a
+# shared link cannot open another visitor's data. Copies saved by version 1.15 or earlier ("v1" keys) are answered
+# as "legacy" (the server moves them to a new token) and removed after the first new save.
 BROWSER_STORE_JS = '''
-const PREFIX = 'studyflow_ai_backup_v1:';
-const LAST = 'studyflow_ai_backup_v1_last';
+const PREFIX = 'studyflow_ai_backup_v2:';
+const LAST = 'studyflow_ai_backup_v2_last';
+const OLD_PREFIX = 'studyflow_ai_backup_v1:';
+const OLD_LAST = 'studyflow_ai_backup_v1_last';
 const answered = new Set();
+function read(prefix, last) {
+    const token = localStorage.getItem(last);
+    const raw = token ? localStorage.getItem(prefix + token) : null;
+    return token ? {token: token, payload: raw ? JSON.parse(raw) : null} : null;
+}
+function removeOldCopies() {
+    const old = [];
+    for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && (key.startsWith(OLD_PREFIX) || key === OLD_LAST)) old.push(key);
+    }
+    old.forEach((key) => localStorage.removeItem(key));
+}
 export default function(component) {
     const { data, setTriggerValue } = component;
     if (!data) return;
     try {
         if (data.action === 'save') {
+            localStorage.setItem(LAST, data.token);          // the token first: it matters even if the copy is too big
             localStorage.setItem(PREFIX + data.token, JSON.stringify(data.payload));
-            localStorage.setItem(LAST, data.token);
+            removeOldCopies();
         } else if (data.action === 'load' && !answered.has(data.request)) {
             answered.add(data.request);
-            const token = data.token || localStorage.getItem(LAST);
-            const raw = token ? localStorage.getItem(PREFIX + token) : null;
-            setTriggerValue('loaded', raw ? {found: true, token: token, payload: JSON.parse(raw)} : {found: false});
+            let found = read(PREFIX, LAST);
+            if (!found) {
+                found = read(OLD_PREFIX, OLD_LAST);
+                if (found) found.legacy = true;
+            }
+            setTriggerValue('loaded', found ? Object.assign({found: true}, found) : {found: false});
         }
     } catch (error) {           // storage blocked or full: carry on without the browser copy
         if (data.action === 'load') setTriggerValue('loaded', {found: false, error: String(error)});
@@ -2134,44 +2160,40 @@ def skip_browser_copy() -> None:
 def start_public_session(settings: dict) -> bool:
     """Give this visitor a private database (see src/public_mode.py).
 
-    When the server has no database for the visitor (a new visitor, or the server restarted after a reboot or
-    sleep), first ask the browser for its saved copy and restore it. Returns False while waiting for the browser.
+    Version 1.15.1: the database belongs to the visitor's browser. Its token is kept in the browser's own storage
+    and never in the page address, so a copied or shared link cannot open another visitor's data. On every new page
+    session the app first asks the browser for its token and saved copy (the copy is used when the server restarted
+    after a reboot or sleep). Returns False while waiting for the browser.
     """
     base = public_mode.sessions_dir(settings)
+    if 's' in st.query_params:          # links from version 1.15 or earlier carried a token: it is never used
+        del st.query_params['s']
     token = st.session_state.get('public_token')
+    how = 'kept'
     if token is None:
-        candidate = st.query_params.get('s', '')
-        token = candidate if public_mode.valid_token(candidate) else None
-    restored = False
-    if (token is None or not public_mode.session_db(token, base).exists()) \
-            and not st.session_state.get('backup_checked'):
-        request = st.session_state.setdefault('backup_request', public_mode.new_token())
-        result = browser_store()(key='browser_backup_load', data={'action': 'load', 'token': token,
-                                                                   'request': request},
-                                 on_loaded_change=lambda: None)
-        loaded = getattr(result, 'loaded', None)
-        if not isinstance(loaded, dict):
-            st.info('Loading your saved data…', icon='⏳')
-            st.button('Start without saved data', on_click=skip_browser_copy)
-            return False
-        st.session_state['backup_checked'] = True
-        saved_token = loaded.get('token')
-        if loaded.get('found') and public_mode.valid_token(saved_token) and token in (None, saved_token):
-            base.mkdir(parents=True, exist_ok=True)
-            restored = browser_backup.restore(loaded.get('payload'), saved_token,
-                                              public_mode.session_db(saved_token, base))
-            if restored:
-                token = saved_token
-    token = token or public_mode.new_token()
-    st.session_state['public_token'] = token
-    if st.query_params.get('s') != token:
-        st.query_params['s'] = token
+        answer = None
+        if not st.session_state.get('backup_checked'):
+            request = st.session_state.setdefault('backup_request', public_mode.new_token())
+            result = browser_store()(key='browser_backup_load', data={'action': 'load', 'request': request},
+                                     on_loaded_change=lambda: None)
+            answer = getattr(result, 'loaded', None)
+            if not isinstance(answer, dict):
+                st.info('Loading your saved data…', icon='⏳')
+                st.button('Start without saved data', on_click=skip_browser_copy)
+                return False
+            st.session_state['backup_checked'] = True
+        token, how = public_mode.choose_database(answer, base)
+        token = token or public_mode.new_token()
+        st.session_state['public_token'] = token
     set_database_resolver(lambda: public_mode.session_db(st.session_state['public_token'], base))
     path = public_mode.session_db(token, base)
     if path.exists():
         public_mode.touch(path)
-        if restored:
+        if how == 'restored':
             st.session_state['flash_message'] = 'Welcome back! Your data was restored from this browser.'
+        elif how == 'moved':
+            st.session_state['flash_message'] = ('Your data is now private to this browser: page links no longer '
+                                                 'carry it, so nobody you share a link with can see or change it.')
         return True
     base.mkdir(parents=True, exist_ok=True)
     public_mode.purge_expired(base)
@@ -2247,8 +2269,9 @@ def main() -> None:
     if public:
         save_browser_copy(settings, 'browser_backup_save_start')
         st.info('**Test version of a final-year project.** Please use made-up tasks only and do not enter personal '
-                'details. Your data is private to this page link, and a copy is kept in this browser so it comes '
-                'back after the server restarts.', icon='🧪')
+                'details. Your data is private to this browser: other visitors, even with the same link, get '
+                'their own data. A copy is kept in this browser so it comes back after the server restarts.',
+                icon='🧪')
     render_flash()
     if page in SECTION_PAGES:
         section_page(page)

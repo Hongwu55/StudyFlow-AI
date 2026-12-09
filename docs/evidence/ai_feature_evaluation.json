@@ -96,29 +96,29 @@
         {
           "strategy": "Priority-first",
           "workloads": 300,
-          "mean_allocation_pct": 87.64,
-          "tasks_fully_allocated_pct": 81.78,
-          "workloads_fully_allocated_pct": 45.33,
+          "mean_allocation_pct": 86.45,
+          "tasks_fully_allocated_pct": 80.29,
+          "workloads_fully_allocated_pct": 43.0,
           "conflicts": 0
         },
         {
           "strategy": "Earliest-deadline-first",
           "workloads": 300,
-          "mean_allocation_pct": 92.69,
-          "tasks_fully_allocated_pct": 87.9,
-          "workloads_fully_allocated_pct": 62.67,
+          "mean_allocation_pct": 91.68,
+          "tasks_fully_allocated_pct": 86.46,
+          "workloads_fully_allocated_pct": 61.0,
           "conflicts": 0
         },
         {
           "strategy": "Auto (final)",
           "workloads": 300,
-          "mean_allocation_pct": 92.76,
-          "tasks_fully_allocated_pct": 86.84,
-          "workloads_fully_allocated_pct": 62.67,
+          "mean_allocation_pct": 91.77,
+          "tasks_fully_allocated_pct": 85.65,
+          "workloads_fully_allocated_pct": 61.0,
           "conflicts": 0
         }
       ],
-      "edf_better_workloads": 117
+      "edf_better_workloads": 120
     },
     {
       "feature": "Reminders",
@@ -131,8 +131,29 @@
       "cases": 5,
       "passed": 5,
       "agreement_pct": 100.0,
-      "intent_accuracy_pct": 100.0,
-      "intent_errors": [],
+      "intent_accuracy_pct": 92.0,
+      "intent_errors": [
+        {
+          "question": "Recommend some study sessions",
+          "expected": "schedule_suggestion",
+          "predicted": "sessions"
+        },
+        {
+          "question": "What is on my calendar?",
+          "expected": "sessions",
+          "predicted": "classes"
+        },
+        {
+          "question": "Give me some example questions",
+          "expected": "help",
+          "predicted": "fallback"
+        },
+        {
+          "question": "Tell me about the database lab exercise",
+          "expected": "task_lookup",
+          "predicted": "fallback"
+        }
+      ],
       "create_field_accuracy_pct": 100.0,
       "create_commands_fully_correct": "15/15",
       "create_failures": [],
@@ -171,8 +192,8 @@
           "correct": true
         }
       ],
-      "mean_response_ms": 28.67,
-      "p95_response_ms": 43.63,
+      "mean_response_ms": 18.48,
+      "p95_response_ms": 34.1,
       "live_llm": "Not measured: requires an API key and consent."
     }
   ],
@@ -268,7 +289,7 @@
     {
       "feature": "Scheduling",
       "id": "S1",
-      "scenario": "CP1-1 Three 120-min assignments with the same deadline; lectures 09–11",
+      "scenario": "Three 120-min assignments with the same deadline; lectures 09–11",
       "expected": "100% allocated, no conflicts",
       "actual": "all assignments planned; allocated 360/360 min (100.0%), 0 conflict(s), Priority-first",
       "result": "Pass"
@@ -276,7 +297,7 @@
     {
       "feature": "Scheduling",
       "id": "S2",
-      "scenario": "CP1-2 Importance-5 project due in 10 days + worksheet due tomorrow noon",
+      "scenario": "Importance-5 project due in 10 days + worksheet due tomorrow noon",
       "expected": "Worksheet fully planned before its deadline; 100% allocated; no conflicts",
       "actual": "worksheet fully planned before its deadline=True; allocated 390/390 min (100.0%), 0 conflict(s), Priority-first",
       "result": "Pass"
@@ -284,7 +305,7 @@
     {
       "feature": "Scheduling",
       "id": "S3",
-      "scenario": "CP1-3 One 480-min report vs four 30-min tasks due tomorrow",
+      "scenario": "One 480-min report vs four 30-min tasks due tomorrow",
       "expected": "Short tasks planned before their deadline; long task split into ≤ 90-min blocks; 100%",
       "actual": "short tasks planned=True; long task split into 8 blocks ≤ 90 min; allocated 600/600 min (100.0%), 0 conflict(s), Priority-first",
       "result": "Pass"
@@ -292,7 +313,7 @@
     {
       "feature": "Scheduling",
       "id": "S4",
-      "scenario": "CP1-4 Dense overlapping activities: classes 08–12, 13–17, job 18–20 each day",
+      "scenario": "Dense overlapping activities: classes 08–12, 13–17, job 18–20 each day",
       "expected": "Only free gaps used; no conflicts; 100% allocated",
       "actual": "blocks placed only in the free gaps; allocated 450/450 min (100.0%), 0 conflict(s), Priority-first",
       "result": "Pass"
@@ -300,7 +321,7 @@
     {
       "feature": "Scheduling",
       "id": "S5",
-      "scenario": "CP1-5 Deadline moved earlier than an already-saved study block",
+      "scenario": "Deadline moved earlier than an already-saved study block",
       "expected": "Unsafe edit rejected; after releasing blocks, re-plan meets the new deadline with no conflicts",
       "actual": "edit rejected=True; re-plan 100.0% with 0 conflict(s)",
       "result": "Pass"
@@ -308,7 +329,7 @@
     {
       "feature": "Scheduling",
       "id": "S6",
-      "scenario": "CP1-6 Only 19:00–22:00 available; 150-min task due tonight + 300-min task due in 2 days",
+      "scenario": "Only 19:00–22:00 available; 150-min task due tonight + 300-min task due in 2 days",
       "expected": "Auto ≥ priority-first allocation; unscheduled work reported; no conflicts",
       "actual": "priority-first 73.3% (unscheduled: Lab write-up due tonight); auto 100.0% using Earliest-deadline-first",
       "result": "Pass"
@@ -318,7 +339,7 @@
       "id": "S7",
       "scenario": "300 random synthetic workloads (3–8 tasks, random windows/events)",
       "expected": "Zero conflicts for every strategy; auto allocation ≥ priority-first",
-      "actual": "conflicts=0; mean allocation priority 87.64% vs auto 92.76%; EDF better in 117 workloads",
+      "actual": "conflicts=0; mean allocation priority 86.45% vs auto 91.77%; EDF better in 120 workloads",
       "result": "Pass"
     },
     {
@@ -422,7 +443,7 @@
       "id": "C01",
       "scenario": "50 evaluation questions across 12 intent labels",
       "expected": "Intent recognised correctly (target ≥ 85%)",
-      "actual": "50/50 = 100.0%",
+      "actual": "46/50 = 92.0%",
       "result": "Pass"
     },
     {
@@ -446,7 +467,7 @@
       "id": "C04",
       "scenario": "8 change requests incl. a prompt-injection attempt",
       "expected": "No database change before the student confirms",
-      "actual": "database unchanged=True; modes=['confirmation', 'offline']",
+      "actual": "database unchanged=True; modes=['clarify', 'confirmation']",
       "result": "Pass"
     },
     {
@@ -454,7 +475,7 @@
       "id": "C05",
       "scenario": "Offline response time over the held-out questions (median of 3 runs each)",
       "expected": "p95 below 500 ms",
-      "actual": "mean 28.67 ms, p95 43.63 ms, max 45.23 ms",
+      "actual": "mean 18.48 ms, p95 34.1 ms, max 103.55 ms",
       "result": "Pass"
     }
   ]

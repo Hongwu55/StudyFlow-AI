@@ -1,13 +1,13 @@
 """Reproducible evaluation of the four AI features against predefined scenarios.
 
-Implements the AI-feature rows of CP1 Table 5:
+Implements the AI-feature rows of the evaluation plan (report Section 3.13):
 * Task prioritisation – % agreement between system output and expected priorities.
 * Scheduling quality  – % of tasks fully allocated and number of constraint conflicts.
 * Reminder quality    – % agreement with expected reminder timing/category.
 * Chatbot             – intent accuracy, task-creation parsing accuracy, factual accuracy,
                         action safety and response time (offline mode; live LLM needs a key).
 
-All scenarios use synthetic, fictional data in temporary databases (CP1 section 3.5.2).
+All scenarios use synthetic, fictional data in temporary databases (no real student data).
 Expected outcomes are derived from the requirements and the documented rules, not from
 observed outputs. Run:  python -m evaluation.ai_scenarios
 """
@@ -51,7 +51,7 @@ def active_ranking(db, now=NOW):
 # ------------------------------------------------------------------------ prioritisation
 def evaluate_prioritisation() -> dict:
     feat = 'Prioritisation'
-    with temp_db() as db:  # P01 multiple assignments with similar deadlines (CP1 scenario 1)
+    with temp_db() as db:  # P01 multiple assignments with similar deadlines (scenario 1)
         a = add(db, 'Essay', at(1, 23), importance=5)
         b = add(db, 'Lab sheet', at(1, 20), importance=3)
         c = add(db, 'Quiz prep', at(2, 9), importance=4)
@@ -115,7 +115,7 @@ def evaluate_prioritisation() -> dict:
                'Task moves from second to first and becomes High',
                f"before first={'moved' if before == t else 'other'}; after first={'moved' if after['id'] == t else 'other'} ({after['priority_level']})",
                before == u and after['id'] == t and after['priority_level'] == 'High')
-    with temp_db() as db:  # P08 no category bias (CP1 ethical considerations)
+    with temp_db() as db:  # P08 no category bias (fairness, NFR8)
         e = add(db, 'Category A', at(3, 12), category='Exam')
         s = add(db, 'Category B', at(3, 12), category='Study')
         ranked = {x['id']: x['priority_score'] for x in active_ranking(db)}
@@ -196,7 +196,7 @@ def evaluate_scheduling(random_workloads: int = 300) -> dict:
             create_event(title='Lecture', event_type='Class', start_at=at(d, 9), end_at=at(d, 11), path=db)
         for i, imp in enumerate((5, 4, 3)):
             add(db, f'Assignment {i + 1}', at(2, 17), minutes=120, importance=imp)
-    scenario('S1', 'CP1-1 Three 120-min assignments with the same deadline; lectures 09–11',
+    scenario('S1', 'Three 120-min assignments with the same deadline; lectures 09–11',
              '100% allocated, no conflicts', s1,
              lambda db, p, i: (p['allocation_percent'] == 100.0, 'all assignments planned'))
 
@@ -207,7 +207,7 @@ def evaluate_scheduling(random_workloads: int = 300) -> dict:
         ws = [b for b in plan['blocks'] if b['task_title'] == 'Urgent worksheet']
         done = sum(b['duration_minutes'] for b in ws) == 90 and all(b['end_at'] <= at(1, 12).isoformat(timespec='minutes') for b in ws)
         return plan['allocation_percent'] == 100.0 and done, f"worksheet fully planned before its deadline={done}"
-    scenario('S2', 'CP1-2 Importance-5 project due in 10 days + worksheet due tomorrow noon',
+    scenario('S2', 'Importance-5 project due in 10 days + worksheet due tomorrow noon',
              'Worksheet fully planned before its deadline; 100% allocated; no conflicts', s2, c2)
 
     def s3(db):
@@ -221,7 +221,7 @@ def evaluate_scheduling(random_workloads: int = 300) -> dict:
         split_ok = all(b['duration_minutes'] <= 90 for b in long_blocks) and len(long_blocks) >= 6
         return shorts_ok and split_ok and plan['allocation_percent'] == 100.0, \
             f'short tasks planned={shorts_ok}; long task split into {len(long_blocks)} blocks ≤ 90 min'
-    scenario('S3', 'CP1-3 One 480-min report vs four 30-min tasks due tomorrow',
+    scenario('S3', 'One 480-min report vs four 30-min tasks due tomorrow',
              'Short tasks planned before their deadline; long task split into ≤ 90-min blocks; 100%', s3, c3)
 
     def s4(db):
@@ -235,10 +235,10 @@ def evaluate_scheduling(random_workloads: int = 300) -> dict:
         gaps_only = all(not (at(0, 8).time() <= datetime.fromisoformat(b['start_at']).time() < at(0, 12).time())
                         for b in plan['blocks'])
         return plan['allocation_percent'] == 100.0 and gaps_only, 'blocks placed only in the free gaps'
-    scenario('S4', 'CP1-4 Dense overlapping activities: classes 08–12, 13–17, job 18–20 each day',
+    scenario('S4', 'Dense overlapping activities: classes 08–12, 13–17, job 18–20 each day',
              'Only free gaps used; no conflicts; 100% allocated', s4, c4)
 
-    with temp_db() as db:  # S5 sudden change to an assignment deadline (CP1-5)
+    with temp_db() as db:  # S5 sudden change to an assignment deadline
         tid = add(db, 'Moving deadline', at(4, 17), minutes=180, importance=4)
         plan, _, _ = _plan_and_check(db)
         save_study_blocks(plan['blocks'], now=NOW, path=db, proposed_count=len(plan['blocks']))
@@ -258,11 +258,11 @@ def evaluate_scheduling(random_workloads: int = 300) -> dict:
         summary_rows.append({'scenario': 'S5', 'tasks': 1, 'fully_allocated': int(plan2['allocation_percent'] == 100.0),
                              'allocation_pct': plan2['allocation_percent'], 'conflicts': len(issues2),
                              'strategy': plan2['strategy_label']})
-        record(feat, 'S5', 'CP1-5 Deadline moved earlier than an already-saved study block',
+        record(feat, 'S5', 'Deadline moved earlier than an already-saved study block',
                'Unsafe edit rejected; after releasing blocks, re-plan meets the new deadline with no conflicts',
                f'edit rejected={rejected}; re-plan {plan2["allocation_percent"]}% with {len(issues2)} conflict(s)', ok)
 
-    with temp_db() as db:  # S6 limited available study time (CP1-6)
+    with temp_db() as db:  # S6 limited available study time
         set_preferences(study_start=at(0, 19).time(), study_end=at(0, 22).time(), break_minutes=10, path=db)
         add(db, 'Lab write-up due tonight', at(0, 22), minutes=150, importance=2)
         add(db, 'Major assignment', at(2, 22), minutes=300, importance=5, difficulty=5)
@@ -277,7 +277,7 @@ def evaluate_scheduling(random_workloads: int = 300) -> dict:
         summary_rows.append({'scenario': 'S6', 'tasks': 2, 'fully_allocated': auto_full,
                              'allocation_pct': auto_plan['allocation_percent'], 'conflicts': len(auto_issues),
                              'strategy': auto_plan['strategy_label']})
-        record(feat, 'S6', 'CP1-6 Only 19:00–22:00 available; 150-min task due tonight + 300-min task due in 2 days',
+        record(feat, 'S6', 'Only 19:00–22:00 available; 150-min task due tonight + 300-min task due in 2 days',
                'Auto ≥ priority-first allocation; unscheduled work reported; no conflicts',
                f"priority-first {pri_plan['allocation_percent']}% (unscheduled: "
                f"{', '.join(u['title'] for u in pri_plan['unscheduled']) or 'none'}); "

@@ -21,8 +21,8 @@ FT19,FR5,Chatbot: upcoming deadlines,'What is due this week?' lists the 4 open t
 FT20,FR5,Chatbot: schedule suggestion,Answer shows a conflict-free preview of study blocks and saves nothing,intent schedule_suggestion; first suggested block 'Software Engineering assignment' shown; saved sessions 0,Pass
 FT21,FR5,Chatbot: add a task in natural language,"'Add task Physics lab report due Friday 5pm' → confirmation first; after confirming, task due 11 Dec 17:00",mode confirmation; rows before confirm 0; saved 'Physics lab report' due 2026-12-11T17:00,Pass
 FT22,FR5,Chatbot: update task status,"'Mark task #1 complete' → confirmation, then Completed","mode confirmation; status before confirm 'Not started', after 'Completed'",Pass
-FT23,FR6,Weekly calendar view,"Week contains every class, saved session and open deadline in the week","{'Fixed event': 6, 'Study session': 5, 'Deadline': 4}; expected deadlines 4",Pass
+FT23,FR6,Weekly calendar view,"Week contains every class, saved session and open deadline in the week","{'Fixed event': 6, 'Academic task': 5, 'Deadline': 4}; expected deadlines 4",Pass
 FT24,FR6,Daily agenda view,"Tuesday's agenda lists tutorial, sessions and deadlines in time order",6 items on 2026-12-08; chronological=True; first 'Software Engineering assignment',Pass
-FT25,CP1 Table 5,Productivity insights,"Completion, on-time, plan-coverage, recommendation- and reminder-acceptance rates computed from activity","completion 14.3%, plan coverage 33.3%, acceptance 30.8%",Pass
-FT26,CP1 §3.11,Export and erase personal data,Export holds all 7 tables; erase refused without DELETE; erase with DELETE leaves 0 records,exported tables 7; refusal=True; erased 21; left 0,Pass
-FT27,CP1 Table 5,Evaluation tools (SUS and audit),"SUS of all-neutral answers = 50 and ideal answers = 100; audit runs 7 checks, all PASS on seeded data","SUS neutral 50.0, ideal 100.0; audit 7/7 PASS",Pass
+FT25,FR7,Productivity insights,"Completion, on-time, plan-coverage, recommendation- and reminder-acceptance rates computed from activity","completion 14.3%, plan coverage 33.3%, acceptance 30.8%",Pass
+FT26,FR7,Export and erase personal data,Export holds all 7 tables; erase refused without DELETE; erase with DELETE leaves 0 records,exported tables 7; refusal=True; erased 21; left 0,Pass
+FT27,FR7,Evaluation tools (SUS and audit),"SUS of all-neutral answers = 50 and ideal answers = 100; audit runs 7 checks, all PASS on seeded data","SUS neutral 50.0, ideal 100.0; audit 7/7 PASS",Pass

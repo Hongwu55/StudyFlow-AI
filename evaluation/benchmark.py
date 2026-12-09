@@ -1,4 +1,4 @@
-"""Performance benchmark with varying task/schedule volumes (CP1 Table 5, 'System performance').
+"""Performance benchmark with varying task/schedule volumes (evaluation plan, 'System performance').
 
 Measures priority-calculation time, schedule-generation time, database query time,
 chatbot (offline) response time, reminder synchronisation time and the integrity

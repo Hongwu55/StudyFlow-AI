@@ -12,7 +12,7 @@ The website runs the entry point `deploy/streamlit_app.py`, which switches on pu
 
 | Local prototype | Public test version |
 |---|---|
-| One SQLite file on your computer | A private, temporary database for each visitor, chosen by a random code in the page address (`?s=…`). Refreshing the page keeps the data; another visitor cannot see it |
+| One SQLite file on your computer | A private, temporary database for each visitor, chosen by a random code kept only in the visitor's own browser (since version 1.15.1 it is no longer in the page address, and a `?s=…` code in an old link is ignored). Refreshing the page keeps the data; anyone who opens the same link in another browser gets their own database |
 | Starts empty | Starts with the fictional demo tasks and classes used by the test tasks T1–T8 |
 | Data kept until you delete it | The server copy is deleted after 24 hours without use; a copy kept in the visitor's own browser brings the data back after that, and after a server restart |
 | Optional live LLM mode with your API key | Live LLM mode is off; visitors are never asked for a key |
